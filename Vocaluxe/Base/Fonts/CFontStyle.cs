@@ -32,7 +32,7 @@ namespace Vocaluxe.Base.Fonts
         public readonly float Outline; //0..1, 0=not outline 1=100% outline
         public readonly SColorF OutlineColor;
         private readonly float _MaxGlyphHeight;
-        private readonly Dictionary<char, CGlyph> _Glyphs = new Dictionary<char, CGlyph>();
+        private readonly Dictionary<int, CGlyph> _Glyphs = new Dictionary<int, CGlyph>();
         private PrivateFontCollection _Fonts;
         private FontFamily _Family;
 
@@ -98,59 +98,58 @@ namespace Vocaluxe.Base.Fonts
                     CLog.Error("Error opening font file " + _FilePath + ": " + e.Message);
                 }
             }
-
             return new Font(_Family, height, _GetSystemFontStyle(), GraphicsUnit.Pixel);
         }
 
-        public void DrawGlyph(char chr, float fontHeight, float x, float y, float z, SColorF color, bool allMonitors = true)
+        public void DrawGlyph(int codePoint, float fontHeight, float x, float y, float z, SColorF color, bool allMonitors = true)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTexture(texture, rect, color, false, allMonitors);
         }
 
-        public void DrawGlyph(char chr, float fontHeight, float x, float y, float z, SColorF color, float begin, float end)
+        public void DrawGlyph(int codePoint, float fontHeight, float x, float y, float z, SColorF color, float begin, float end)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTexture(texture, rect, color, begin, end);
         }
 
-        public void DrawGlyphReflection(char chr, float fontHeight, float x, float y, float z, SColorF color, float rspace, float rheight)
+        public void DrawGlyphReflection(int codePoint, float fontHeight, float x, float y, float z, SColorF color, float rspace, float rheight)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTextureReflection(texture, rect, color, rect, rspace, rheight);
         }
 
-        public float GetWidth(char chr, float height)
+        public float GetWidth(int codePoint, float height)
         {
-            return GetOrAddGlyph(chr, height).GetWidth(height);
+            return GetOrAddGlyph(codePoint, height).GetWidth(height);
         }
 
-        public float GetHeight(char chr, float height)
+        public float GetHeight(int codePoint, float height)
         {
-            return GetOrAddGlyph(chr, height).GetHeight(height);
+            return GetOrAddGlyph(codePoint, height).GetHeight(height);
         }
 
-        public CGlyph GetOrAddGlyph(char chr, float height)
+        public CGlyph GetOrAddGlyph(int codePoint, float height)
         {
             CGlyph glyph;
-            if (!_Glyphs.TryGetValue(chr, out glyph))
+            if (!_Glyphs.TryGetValue(codePoint, out glyph))
             {
-                var maxHeight = height < 0 || _MaxGlyphHeight + 50 >= height ? _MaxGlyphHeight : (float)Math.Round(height / 50) * 50;
-                glyph = new CGlyph(chr, this, maxHeight);
-                _Glyphs.Add(chr, glyph);
+                float maxHeight = (height < 0 || _MaxGlyphHeight + 50 >= height) ? _MaxGlyphHeight : (float)Math.Round(height / 50) * 50;
+                glyph = new CGlyph(codePoint, this, maxHeight);
+                _Glyphs.Add(codePoint, glyph);
             }
 
             if (glyph.MaxHeight + 50 < height)
             {
                 glyph.UnloadTexture();
-                glyph = new CGlyph(chr, this, (float)Math.Round(height / 50) * 50);
-                _Glyphs[chr] = glyph;
+                glyph = new CGlyph(codePoint, this, (float)Math.Round(height / 50) * 50);
+                _Glyphs[codePoint] = glyph;
             }
 
             return glyph;

@@ -11,10 +11,10 @@
 				<A>0.70</A>
 			</OutlineColor>
 			<Folder>FreeSans</Folder>
-			<FileNormal>FreeSans.ttf</FileNormal>
-			<FileBold>FreeSansBold.ttf</FileBold>
-			<FileItalic>FreeSansOblique.ttf</FileItalic>
-			<FileBoldItalic>FreeSansBoldOblique.ttf</FileBoldItalic>
+			<FileNormal>FreeSanssi.ttf</FileNormal>
+			<FileBold>FreeSanssiBold.ttf</FileBold>
+			<FileItalic>FreeSanssiOblique.ttf</FileItalic>
+			<FileBoldItalic>FreeSanssiBoldOblique.ttf</FileBoldItalic>
 		</Font1>
 		<Font2>
 			<Name>Outline</Name>
@@ -26,10 +26,10 @@
 				<A>0.70</A>
 			</OutlineColor>
 			<Folder>FreeSans</Folder>
-			<FileNormal>FreeSans.ttf</FileNormal>
-			<FileBold>FreeSansBold.ttf</FileBold>
-			<FileItalic>FreeSansOblique.ttf</FileItalic>
-			<FileBoldItalic>FreeSansBoldOblique.ttf</FileBoldItalic>
+			<FileNormal>FreeSanssi.ttf</FileNormal>
+			<FileBold>FreeSanssiBold.ttf</FileBold>
+			<FileItalic>FreeSanssiOblique.ttf</FileItalic>
+			<FileBoldItalic>FreeSanssiBoldOblique.ttf</FileBoldItalic>
 		</Font2>
 	</Fonts>
 </root>

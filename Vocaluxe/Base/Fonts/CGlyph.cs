@@ -36,11 +36,11 @@ namespace Vocaluxe.Base.Fonts
         private readonly RectangleF _DrawBounding;
         public readonly float MaxHeight;
 
-        public CGlyph(char chr, CFontStyle fontStyle, float maxHeight)
+        public CGlyph(int codePoint, CFontStyle fontStyle, float maxHeight)
         {
             MaxHeight = maxHeight;
-            var outlineSize = fontStyle.Outline * maxHeight;
-            var chrString = chr.ToString();
+            float outlineSize = fontStyle.Outline * maxHeight;
+            string chrString = char.ConvertFromUtf32(codePoint);
 
             var fo = fontStyle.GetSystemFont(maxHeight);
             SizeF fullSize;
@@ -48,7 +48,7 @@ namespace Vocaluxe.Base.Fonts
             using (var g = Graphics.FromHwnd(IntPtr.Zero))
             {
                 fullSize = g.MeasureString(chrString, fo);
-                if (chr != ' ')
+                if (codePoint != ' ')
                 {
                     //Gets exact height and width for drawing more than 1 char. But width is to small to draw char on bitmap as e.g. italic chars will get cropped
                     //See https://stackoverflow.com/questions/11708621/how-to-measure-width-of-a-string-precisely
@@ -83,7 +83,7 @@ namespace Vocaluxe.Base.Fonts
             {
                 g.Clear(Color.Transparent);
 
-                if (chr == ' ')
+                if (codePoint == ' ')
                 {
                     _Texture = CDraw.AddTexture(bmp);
                     _DrawBounding = new RectangleF(0, 0, 0, 0);
@@ -121,7 +121,8 @@ namespace Vocaluxe.Base.Fonts
                         _DrawBounding.Width = _Texture.Width;
                         _DrawBounding.Height = _Texture.Height;*/
 #if FONT_DEBUG_OUTPUT
-                        if (Char.IsLetterOrDigit(chr))
+                        if (codePoint <= char.MaxValue &&
+                            char.IsLetterOrDigit((char)codePoint))
                         {
                             if (outline > 0)
                                 bmpCropped.Save("font_" + chr + "o" + CFonts.Style + "2.png", ImageFormat.Png);

@@ -90,11 +90,25 @@ namespace Vocaluxe.Base.Fonts
 
             var fontStyle = _GetFontStyle(font);
 
-            var dx = x;
-            foreach (var chr in text)
+            float dx = x;
+            for (int i = 0; i < text.Length; i++)
             {
-                fontStyle.DrawGlyph(chr, font.Height, dx, y, z, color, allMonitors);
-                dx += fontStyle.GetWidth(chr, font.Height);
+                int codePoint;
+
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
+                {
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
+
+                fontStyle.DrawGlyph(codePoint, font.Height, dx, y, z, color, allMonitors);
+                dx += fontStyle.GetWidth(codePoint, font.Height);
             }
         }
 
@@ -105,56 +119,102 @@ namespace Vocaluxe.Base.Fonts
                 return;
             }
 
-            var fontStyle = _GetFontStyle(font);
-
-            var dx = x;
-            foreach (var chr in text)
+            CFontStyle fontStyle = _GetFontStyle(font);
+            float dx = x;
+            for (int i = 0; i < text.Length; i++)
             {
-                fontStyle.DrawGlyphReflection(chr, font.Height, dx, y, z, color, rspace, rheight);
-                dx += fontStyle.GetWidth(chr, font.Height);
+                int codePoint;
+
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
+                {
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
+
+                fontStyle.DrawGlyphReflection(codePoint, font.Height, dx, y, z, color, rspace, rheight);
+                dx += fontStyle.GetWidth(codePoint, font.Height);
             }
         }
 
         public static void DrawText(string text, CFont font, float x, float y, float z, SColorF color, float begin, float end)
         {
             if (font.Height <= 0f || text == "")
-            {
                 return;
-            }
 
-            var w = GetTextWidth(text, font);
-            if (w <= 0f)
+            CFontStyle fontStyle = _GetFontStyle(font);
+
+            float dx = x;
+            float w = 0f;
+
+            // Calculate total width using Unicode code points
+            for (int i = 0; i < text.Length; i++)
             {
-                return;
-            }
+                int codePoint;
 
-            var xStart = x + w * begin;
-            var xEnd = x + w * end;
-            var xCur = x;
-
-            var fontStyle = _GetFontStyle(font);
-
-            foreach (var chr in text)
-            {
-                var w2 = fontStyle.GetWidth(chr, font.Height);
-                var b = (xStart - xCur) / w2;
-
-                if (b < 1f)
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
                 {
-                    if (b < 0f)
-                    {
-                        b = 0f;
-                    }
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
 
-                    var e = (xEnd - xCur) / w2;
-                    if (e > 0f)
+                w += fontStyle.GetWidth(codePoint, font.Height);
+            }
+
+            if (w <= 0f)
+                return;
+
+            float xStart = x + w * begin;
+            float xEnd = x + w * end;
+            float xCur = x;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                int codePoint;
+
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
+                {
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
+
+                float w2 = fontStyle.GetWidth(codePoint, font.Height);
+
+                if (w2 > 0f)
+                {
+                    float b = (xStart - xCur) / w2;
+
+                    if (b < 1f)
                     {
-                        if (e > 1f)
+                        if (b < 0f)
+                            b = 0f;
+
+                        float e = (xEnd - xCur) / w2;
+
+                        if (e > 0f)
                         {
-                            e = 1f;
-                        }
+                            if (e > 1f)
+                                e = 1f;
 
-                        fontStyle.DrawGlyph(chr, font.Height, xCur, y, z, color, b, e);
+                            fontStyle.DrawGlyph(codePoint, font.Height, xCur, y, z, color, b, e);
+                        }
                     }
                 }
 
@@ -209,14 +269,63 @@ namespace Vocaluxe.Base.Fonts
 
         public static float GetTextWidth(string text, CFont font)
         {
-            var fontStyle = _GetFontStyle(font);
-            return text.Sum(chr => fontStyle.GetWidth(chr, font.Height));
+            CFontStyle fontStyle = _GetFontStyle(font);
+            float width = 0f;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                int codePoint;
+
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
+                {
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
+
+                width += fontStyle.GetWidth(codePoint, font.Height);
+            }
+
+            return width;
         }
 
         public static float GetTextHeight(string text, CFont font)
         {
-            var fontStyle = _GetFontStyle(font);
-            return text == "" ? 0 : text.Select(chr => fontStyle.GetHeight(chr, font.Height)).Max();
+            CFontStyle fontStyle = _GetFontStyle(font);
+
+            if (text == "")
+                return 0f;
+
+            float maxHeight = 0f;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                int codePoint;
+
+                if (char.IsHighSurrogate(text[i]) &&
+                    i + 1 < text.Length &&
+                    char.IsLowSurrogate(text[i + 1]))
+                {
+                    codePoint = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    codePoint = text[i];
+                }
+
+                float height = fontStyle.GetHeight(codePoint, font.Height);
+
+                if (height > maxHeight)
+                    maxHeight = height;
+            }
+
+            return maxHeight;
         }
 
         private static int _GetFontIndex(string fontName)
