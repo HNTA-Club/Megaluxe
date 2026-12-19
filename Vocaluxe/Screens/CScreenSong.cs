@@ -1357,6 +1357,16 @@ namespace Vocaluxe.Screens
                     return song.DateAdded.ToString("yyyy-MM-dd");
                 case ECoverGeneratorType.Letter:
                     return !string.IsNullOrEmpty(song.Artist) ? song.Artist.Substring(0, 1) : "";
+                case ECoverGeneratorType.NumPlayed:
+                    return song.NumPlayed.ToString();
+                case ECoverGeneratorType.Creator:
+                    return song.Creators.Count > 0 ? song.Creators[0] : "";
+                case ECoverGeneratorType.Encoding:
+                    return song.Encoding != null ? song.Encoding.EncodingName : "";
+                case ECoverGeneratorType.LastPlayed:
+                    return song.LastPlayed.Ticks > 1 ? song.LastPlayed.ToString("yyyy-MM-dd") : "";
+                case ECoverGeneratorType.HighScore:
+                    return song.HighScore.ToString();
                 default:
                     return "";
             }
