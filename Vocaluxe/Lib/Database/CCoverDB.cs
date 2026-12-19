@@ -16,10 +16,11 @@
 #endregion
 
 using System;
-using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
+using SkiaSharp;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
@@ -29,6 +30,8 @@ namespace Vocaluxe.Lib.Database
 {
     public class CCoverDB : CDatabaseBase
     {
+        private const int _JpegQuality = 90;
+
         private SqliteTransaction _TransactionCover;
 
         public CCoverDB(string filePath) : base(filePath) { }
@@ -47,9 +50,11 @@ namespace Vocaluxe.Lib.Database
                     return _CreateCoverDB();
                 }
 
-                if (_Version < CSettings.DatabaseCoverVersion)
+                if (_Version != CSettings.DatabaseCoverVersion)
                 {
-                    throw new NotImplementedException("Upgrading of cover DB not implemented");
+                    CLog.Information("Cover DB has version {OldVersion}, expected {NewVersion}. Recreating it.",
+                        CLog.Params(_Version, CSettings.DatabaseCoverVersion));
+                    return _RecreateCoverDB();
                 }
             }
 
@@ -78,137 +83,56 @@ namespace Vocaluxe.Lib.Database
                 return false;
             }
 
-            lock (_Mutex)
+            var fileInfo = new FileInfo(coverPath);
+            var fileSize = fileInfo.Length;
+            var lastWrite = fileInfo.LastWriteTimeUtc.Ticks;
+
+            var cachedData = _ReadCachedCover(coverPath, fileSize, lastWrite, maxSize);
+            if (cachedData != null)
             {
-                //Double check here because we may have just closed our connection
-                if (_Connection == null)
-                    return false;
-
-                using (var command = new SqliteCommand())
+                try
                 {
-                    command.Connection = _Connection;
-                    // If we have an open transaction on this connection, all commands must use it.
-                    if (_TransactionCover != null)
-                        command.Transaction = _TransactionCover;
-
-                    command.CommandText = "SELECT id, width, height FROM Cover WHERE [Path] = @path";
-                    command.Parameters.Clear();
-                    command.Parameters.AddWithValue("@path", coverPath);
-
-                    var reader = command.ExecuteReader();
-
-                    if (reader != null && reader.HasRows)
-                    {
-                        reader.Read();
-                        var id = reader.GetInt32(0);
-                        var w = reader.GetInt32(1);
-                        var h = reader.GetInt32(2);
-                        reader.Close();
-
-                        command.CommandText = "SELECT Data FROM CoverData WHERE CoverId = @id";
-                        command.Parameters.Clear();
-                        command.Parameters.AddWithValue("@id", id);
-                        reader = command.ExecuteReader();
-
-                        if (reader.HasRows)
-                        {
-                            reader.Read();
-                            var data2 = _GetBytes(reader);
-                            reader.Dispose();
-
-                            // 1. Support legacy uncompressed ARGB format (data length == w * h * 4)
-                            if (data2.Length == w * h * 4)
-                            {
-                                tex = CDraw.EnqueueTexture(w, h, data2);
-                                return true;
-                            }
-
-                            // 2. Support new encoded image format (PNG, JPEG, etc.)
-                            try
-                            {
-                                using (var stream = new MemoryStream(data2))
-                                using (var source = new System.Drawing.Bitmap(stream))
-                                {
-                                    var sourceSize = source.GetSize();
-                                    
-                                    System.Drawing.Bitmap bitmap;
-
-                                    if (sourceSize.Width > maxSize || sourceSize.Height > maxSize)
-                                    {
-                                        var targetSize = CHelper.FitInBounds(
-                                            new SRectF(0, 0, maxSize, maxSize, 0),
-                                            (float)sourceSize.Width / sourceSize.Height,
-                                            EAspect.LetterBox
-                                        ).SizeI;
-
-                                        bitmap = source.Resize(targetSize);
-                                    }
-                                    else
-                                    {
-                                        bitmap = new System.Drawing.Bitmap(source);
-                                    }
-
-                                    tex = CDraw.EnqueueTexture(bitmap);
-                                    return true;
-                                }
-                            }
-                            catch (Exception e)
-                            {
-                                CLog.Error("Can't decode cover from database: " + e);
-                                command.CommandText = "DELETE FROM CoverData WHERE CoverId = @id";
-                                command.Parameters.Clear();
-                                command.Parameters.AddWithValue("@id", id);
-                                command.ExecuteNonQuery();
-                            }
-                        }
-
-                        command.CommandText = "DELETE FROM Cover WHERE id = @id";
-                        command.Parameters.Clear();
-                        command.Parameters.AddWithValue("@id", id);
-                        command.ExecuteNonQuery();
-
-                        if (reader != null && !reader.IsClosed)
-                            reader.Close();
-                    }
+                    using (var stream = new MemoryStream(cachedData))
+                    using (var source = SKBitmap.Decode(stream) ?? throw new InvalidDataException("Invalid image data"))
+                        tex = CDraw.EnqueueTexture(_FitToMaxSize(source, maxSize));
                 }
+                catch (Exception e)
+                {
+                    CLog.Error("Can't decode cover from database: " + e);
+                    _DeleteCachedCover(coverPath);
+                    cachedData = null;
+                }
+
+                if (cachedData != null)
+                    return true;
             }
 
             // At this point we do not have a matching entry in the CoverDB
             // (either no Data found and deleted or nothing at all)
-            // We break out of the lock to do the bitmap loading here to allow multithreaded loading
-
             byte[] data;
             int width;
             int height;
 
             try
             {
-                data = File.ReadAllBytes(coverPath);
-
                 using (var source = CHelper.LoadBitmap(coverPath))
                 {
                     if (source == null)
                         return false;
 
-                    var sourceSize = source.GetSize();
-                    width = sourceSize.Width;
-                    height = sourceSize.Height;
-
-                    System.Drawing.Bitmap bitmap;
-
-                    if (sourceSize.Width > maxSize || sourceSize.Height > maxSize)
+                    var bitmap = _FitToMaxSize(source, maxSize);
+                    try
                     {
-                        var targetSize = CHelper.FitInBounds(
-                            new SRectF(0, 0, maxSize, maxSize, 0),
-                            (float)sourceSize.Width / sourceSize.Height,
-                            EAspect.LetterBox
-                        ).SizeI;
-
-                        bitmap = source.Resize(targetSize);
+                        width = bitmap.Width;
+                        height = bitmap.Height;
+                        data = source.Width <= maxSize && source.Height <= maxSize
+                                   ? File.ReadAllBytes(coverPath)
+                                   : _EncodeCover(bitmap, source.AlphaType != SKAlphaType.Opaque);
                     }
-                    else
+                    catch
                     {
-                        bitmap = new System.Drawing.Bitmap(source);
+                        bitmap.Dispose();
+                        throw;
                     }
 
                     tex = CDraw.EnqueueTexture(bitmap);
@@ -220,11 +144,127 @@ namespace Vocaluxe.Lib.Database
                 return false;
             }
 
+            _StoreCover(coverPath, fileSize, lastWrite, maxSize, width, height, data);
+            return true;
+        }
+
+        private static SKBitmap _FitToMaxSize(SKBitmap source, int maxSize)
+        {
+            var sourceSize = source.GetSize();
+            if (sourceSize.Width <= maxSize && sourceSize.Height <= maxSize)
+                return source.Copy();
+
+            var targetSize = CHelper.FitInBounds(
+                new SRectF(0, 0, maxSize, maxSize, 0),
+                (float)sourceSize.Width / sourceSize.Height,
+                EAspect.LetterBox
+            ).SizeI;
+
+            return source.Resize(targetSize) ?? throw new InvalidOperationException("Resizing the cover failed");
+        }
+
+        private static byte[] _EncodeCover(SKBitmap bitmap, bool hasAlpha)
+        {
+            using (var stream = new MemoryStream())
+            {
+                if (hasAlpha)
+                {
+                    bitmap.Encode(stream, SKEncodedImageFormat.Png, 100);
+                }
+                else
+                {
+                    bitmap.Encode(stream, SKEncodedImageFormat.Jpeg, _JpegQuality);
+                }
+
+                return stream.ToArray();
+            }
+        }
+
+        private byte[] _ReadCachedCover(string coverPath, long fileSize, long lastWrite, int maxSize)
+        {
+            lock (_Mutex)
+            {
+                //Double check here because we may have just closed our connection
+                if (_Connection == null)
+                    return null;
+
+                using (var command = new SqliteCommand())
+                {
+                    command.Connection = _Connection;
+                    // If we have an open transaction on this connection, all commands must use it.
+                    if (_TransactionCover != null)
+                        command.Transaction = _TransactionCover;
+
+                    command.CommandText = "SELECT id, FileSize, LastWrite, MaxSize FROM Cover WHERE [Path] = @path";
+                    command.Parameters.Clear();
+                    command.Parameters.AddWithValue("@path", coverPath);
+
+                    int id;
+                    bool isUpToDate;
+                    using (var reader = command.ExecuteReader())
+                    {
+                        if (!reader.Read())
+                            return null;
+
+                        id = reader.GetInt32(0);
+                        isUpToDate = reader.GetInt64(1) == fileSize && reader.GetInt64(2) == lastWrite && reader.GetInt32(3) == maxSize;
+                    }
+
+                    command.Parameters.Clear();
+                    command.Parameters.AddWithValue("@id", id);
+
+                    if (isUpToDate)
+                    {
+                        command.CommandText = "SELECT Data FROM CoverData WHERE CoverId = @id";
+                        using (var reader = command.ExecuteReader())
+                        {
+                            if (reader.Read())
+                                return _GetBytes(reader);
+                        }
+                    }
+
+                    command.CommandText = "DELETE FROM CoverData WHERE CoverId = @id; DELETE FROM Cover WHERE id = @id;";
+                    command.ExecuteNonQuery();
+
+                    return null;
+                }
+            }
+        }
+
+        private void _DeleteCachedCover(string coverPath)
+        {
+            lock (_Mutex)
+            {
+                if (_Connection == null)
+                    return;
+
+                try
+                {
+                    using (var command = new SqliteCommand())
+                    {
+                        command.Connection = _Connection;
+                        if (_TransactionCover != null)
+                            command.Transaction = _TransactionCover;
+
+                        command.CommandText = "DELETE FROM CoverData WHERE CoverId IN (SELECT id FROM Cover WHERE [Path] = @path); DELETE FROM Cover WHERE [Path] = @path;";
+                        command.Parameters.AddWithValue("@path", coverPath);
+                        command.ExecuteNonQuery();
+                    }
+                }
+                catch (Exception e)
+                {
+                    CLog.Error("Error deleting corrupt cover from database: " + e);
+                }
+            }
+        }
+
+        private void _StoreCover(string coverPath, long fileSize, long lastWrite, int maxSize, int width, int height, byte[] data)
+        {
             lock (_Mutex)
             {
                 // Double check here because we may have just closed our connection
                 if (_Connection == null)
-                    return false;
+                    return;
 
                 if (_TransactionCover == null)
                     _TransactionCover = _Connection.BeginTransaction();
@@ -233,35 +273,27 @@ namespace Vocaluxe.Lib.Database
                 {
                     command.Connection = _Connection;
                     command.Transaction = _TransactionCover;
-                    command.CommandText = "INSERT INTO Cover (Path, width, height) VALUES (@path, @w, @h)";
+                    command.CommandText = "INSERT OR IGNORE INTO Cover (Path, width, height, FileSize, LastWrite, MaxSize) " +
+                                          "VALUES (@path, @w, @h, @size, @lastWrite, @maxSize)";
                     command.Parameters.Clear();
                     command.Parameters.AddWithValue("@w", width);
                     command.Parameters.AddWithValue("@h", height);
                     command.Parameters.AddWithValue("@path", coverPath);
-                    command.ExecuteNonQuery();
+                    command.Parameters.AddWithValue("@size", fileSize);
+                    command.Parameters.AddWithValue("@lastWrite", lastWrite);
+                    command.Parameters.AddWithValue("@maxSize", maxSize);
+                    if (command.ExecuteNonQuery() == 0)
+                        return;
 
-                    command.CommandText = "SELECT id FROM Cover WHERE [Path] = @path";
+                    command.CommandText = "SELECT last_insert_rowid()";
                     command.Parameters.Clear();
-                    command.Parameters.AddWithValue("@path", coverPath);
-
-                    var reader = command.ExecuteReader();
-
-                    if (reader == null || !reader.Read())
-                    {
-                        reader?.Dispose();
-                        return false;
-                    }
-
-                    var id = reader.GetInt32(0);
-                    reader.Dispose();
+                    var id = Convert.ToInt32(command.ExecuteScalar());
 
                     command.CommandText = "INSERT INTO CoverData (CoverId, Data) VALUES (@id, @data)";
                     command.Parameters.Clear();
                     command.Parameters.AddWithValue("@id", id);
                     command.Parameters.AddWithValue("@data", data);
                     command.ExecuteNonQuery();
-
-                    return true;
                 }
             }
         }
@@ -305,11 +337,18 @@ namespace Vocaluxe.Lib.Database
                     command.ExecuteNonQuery();
 
                     command.CommandText = "CREATE TABLE IF NOT EXISTS Cover ( id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, " +
-                                          "Path TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL);";
+                                          "Path TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, " +
+                                          "FileSize INTEGER NOT NULL, LastWrite INTEGER NOT NULL, MaxSize INTEGER NOT NULL);";
                     command.ExecuteNonQuery();
 
                     command.CommandText = "CREATE TABLE IF NOT EXISTS CoverData ( id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, " +
                                           "CoverId INTEGER NOT NULL, Data BLOB NOT NULL);";
+                    command.ExecuteNonQuery();
+
+                    command.CommandText = "CREATE UNIQUE INDEX IF NOT EXISTS IX_Cover_Path ON Cover (Path);";
+                    command.ExecuteNonQuery();
+
+                    command.CommandText = "CREATE UNIQUE INDEX IF NOT EXISTS IX_CoverData_CoverId ON CoverData (CoverId);";
                     command.ExecuteNonQuery();
                 }
             }
@@ -320,6 +359,28 @@ namespace Vocaluxe.Lib.Database
             }
 
             return true;
+        }
+
+        private bool _RecreateCoverDB()
+        {
+            try
+            {
+                using (var command = new SqliteCommand())
+                {
+                    command.Connection = _Connection;
+                    command.CommandText = "DROP TABLE IF EXISTS CoverData; DROP TABLE IF EXISTS Cover; DROP TABLE IF EXISTS Version;";
+                    command.ExecuteNonQuery();
+                    command.CommandText = "VACUUM;";
+                    command.ExecuteNonQuery();
+                }
+            }
+            catch (Exception e)
+            {
+                CLog.Error("Error dropping old Cover DB " + e);
+                return false;
+            }
+
+            return _CreateCoverDB();
         }
     }
 }

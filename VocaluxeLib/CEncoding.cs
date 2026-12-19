@@ -15,6 +15,8 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
+using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -22,22 +24,29 @@ namespace VocaluxeLib
 {
     public static class CEncoding
     {
+        static CEncoding()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        }
+
+        public static Encoding Locale => OperatingSystem.IsWindows() ? Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.ANSICodePage) : Encoding.UTF8;
+
         public static Encoding GetEncoding(this string encodingName)
         {
             switch (encodingName)
             {
                 case "AUTO":
-                    return Encoding.Default;
+                    return Locale;
                 case "CP1250":
                     return Encoding.GetEncoding(1250);
                 case "CP1252":
                     return Encoding.GetEncoding(1252);
                 case "LOCALE":
-                    return Encoding.Default;
+                    return Locale;
                 case "UTF8":
                     return Encoding.UTF8;
                 default:
-                    return Encoding.Default;
+                    return Locale;
             }
         }
 
@@ -113,23 +122,23 @@ namespace VocaluxeLib
 
         /// <summary>
         /// Detects the encoding of a text file. If the file bytes form valid UTF-8 (including emojis),
-        /// UTF-8 is returned; otherwise, fallback (Encoding.Default) is returned.
+        /// UTF-8 is returned; otherwise, fallback (CEncoding.Locale) is returned.
         /// </summary>
         public static Encoding DetectFileEncoding(string filePath, Encoding fallback = null)
         {
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
             {
-                return fallback ?? Encoding.Default;
+                return fallback ?? Locale;
             }
 
             try
             {
                 byte[] bytes = File.ReadAllBytes(filePath);
-                return IsValidUtf8(bytes) ? Encoding.UTF8 : (fallback ?? Encoding.Default);
+                return IsValidUtf8(bytes) ? Encoding.UTF8 : (fallback ?? Locale);
             }
             catch
             {
-                return fallback ?? Encoding.Default;
+                return fallback ?? Locale;
             }
         }
     }

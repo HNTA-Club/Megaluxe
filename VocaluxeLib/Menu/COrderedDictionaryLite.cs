@@ -1,4 +1,4 @@
-#region license
+﻿#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -89,7 +89,7 @@ namespace VocaluxeLib.Menu
             return _Items.Count - 1;
         }
 
-        public bool ContainsKey(string key)
+        public bool ContainsKey(String key)
         {
             return _HtIndex.ContainsKey(key);
         }

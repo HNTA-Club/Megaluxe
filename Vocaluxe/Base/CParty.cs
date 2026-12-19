@@ -16,11 +16,17 @@
 #endregion
 
 using System;
-using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 using Vocaluxe.Base.ThemeSystem;
 using VocaluxeLib;
 using VocaluxeLib.Log;
@@ -248,7 +254,7 @@ namespace Vocaluxe.Base
             var filesToCompile = new List<string>();
             filesToCompile.AddRange(CHelper.ListFiles(pathToCode, "*.cs", false, true));
 
-            var output = _CompileFiles(filesToCompile.ToArray());
+            var output = _LoadOrCompileFiles(filesToCompile.ToArray(), pm.Info.Folder);
             if (output == null)
             {
                 return false;
@@ -308,31 +314,112 @@ namespace Vocaluxe.Base
             return true;
         }
 
-        private static Assembly _CompileFiles(string[] files)
+        private static Assembly _LoadOrCompileFiles(string[] files, string partyModeName)
         {
             if (files == null || files.Length == 0)
             {
                 return null;
             }
 
-            var compilerParams = new CompilerParameters();
+            var cacheFolder = Path.Combine(CSettings.DataFolder, CSettings.FolderNamePartyModeCache);
+            var cacheFilePrefix = partyModeName + "_";
+            var cachePath = Path.Combine(cacheFolder, cacheFilePrefix + _GetSourceHash(files) + ".dll");
 
-            compilerParams.ReferencedAssemblies.Add("System.Windows.Forms.dll");
-            compilerParams.ReferencedAssemblies.Add("System.dll");
-            compilerParams.ReferencedAssemblies.Add("System.Core.dll");
-            compilerParams.ReferencedAssemblies.Add(Path.Combine("libs", "managed", "VocaluxeLib.dll"));
-            compilerParams.GenerateInMemory = true;
+            if (File.Exists(cachePath))
+            {
+                try
+                {
+                    using (CBenchmark.Time("Load cached PartyMode " + partyModeName))
+                    {
+                        return Assembly.LoadFrom(cachePath);
+                    }
+                }
+                catch (Exception e)
+                {
+                    CLog.Error("Error loading cached PartyMode assembly " + cachePath + ": " + e.Message);
+                }
+            }
+
+            using (CBenchmark.Time("Compile PartyMode " + partyModeName))
+            {
+                try
+                {
+                    Directory.CreateDirectory(cacheFolder);
+                    foreach (var oldFile in Directory.GetFiles(cacheFolder, cacheFilePrefix + "*"))
+                    {
+                        File.Delete(oldFile);
+                    }
+                }
+                catch (Exception e)
+                {
+                    CLog.Error("Error preparing PartyMode cache folder " + cacheFolder + ": " + e.Message);
+                    return _CompileFiles(files, null);
+                }
+
+                return _CompileFiles(files, cachePath);
+            }
+        }
+
+        private static string _GetSourceHash(string[] files)
+        {
+            var sortedFiles = files.OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).ToArray();
+
+            var key = _PartyModeSystemVersion + "|" + typeof(IPartyMode).Assembly.ManifestModule.ModuleVersionId;
 #if DEBUG
-            compilerParams.IncludeDebugInformation = true;
+            key += "|Debug";
 #endif
 
-            using (var cdp = CodeDomProvider.CreateProvider("CSharp"))
+            using (var sha = SHA256.Create())
             {
-                CompilerResults compileResult;
+                var header = Encoding.UTF8.GetBytes(key + "|");
+                sha.TransformBlock(header, 0, header.Length, null, 0);
+
+                foreach (var file in sortedFiles)
+                {
+                    var name = Encoding.UTF8.GetBytes(Path.GetFileName(file) + "|");
+                    sha.TransformBlock(name, 0, name.Length, null, 0);
+
+                    var content = File.ReadAllBytes(file);
+                    sha.TransformBlock(content, 0, content.Length, null, 0);
+                }
+
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                return BitConverter.ToString(sha.Hash, 0, 16).Replace("-", "");
+            }
+        }
+
+        private static Assembly _CompileFiles(string[] files, string outputPath)
+        {
+            SyntaxTree[] syntaxTrees;
+
+            try
+            {
+                syntaxTrees = files.Select(f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), path: f, encoding: Encoding.UTF8)).ToArray();
+            }
+            catch (Exception e)
+            {
+                CLog.Error("Error Compiling Source (" + CHelper.ListStrings(files) + "): " + e.Message);
+                return null;
+            }
+
+            var assemblyName = outputPath == null ? "PartyMode_" + Guid.NewGuid().ToString("N") : Path.GetFileNameWithoutExtension(outputPath);
+#if DEBUG
+            var optimization = OptimizationLevel.Debug;
+            var emitOptions = new EmitOptions(debugInformationFormat: DebugInformationFormat.Embedded);
+#else
+            var optimization = OptimizationLevel.Release;
+            var emitOptions = new EmitOptions();
+#endif
+            var compilation = CSharpCompilation.Create(assemblyName, syntaxTrees, _GetCompilerReferences(),
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: optimization));
+
+            using (var peStream = new MemoryStream())
+            {
+                EmitResult compileResult;
 
                 try
                 {
-                    compileResult = cdp.CompileAssemblyFromFile(compilerParams, files);
+                    compileResult = compilation.Emit(peStream, options: emitOptions);
                 }
                 catch (Exception e)
                 {
@@ -340,17 +427,71 @@ namespace Vocaluxe.Base
                     return null;
                 }
 
-                if (compileResult.Errors.Count > 0)
+                if (!compileResult.Success)
                 {
-                    foreach (CompilerError e in compileResult.Errors)
+                    foreach (var e in compileResult.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error))
                     {
-                        CLog.Error("Error Compiling Source (" + CHelper.ListStrings(files) + "): " + e.ErrorText + " in '" + e.FileName + "' (" + e.Line + ")");
+                        var position = e.Location.GetLineSpan();
+                        CLog.Error("Error Compiling Source (" + CHelper.ListStrings(files) + "): " + e.GetMessage() + " in '" + position.Path + "' (" +
+                                   (position.StartLinePosition.Line + 1) + ")");
                     }
 
                     return null;
                 }
 
-                return compileResult.CompiledAssembly;
+                if (outputPath == null)
+                {
+                    return Assembly.Load(peStream.ToArray());
+                }
+
+                try
+                {
+                    File.WriteAllBytes(outputPath, peStream.ToArray());
+                    return Assembly.LoadFrom(outputPath);
+                }
+                catch (Exception e)
+                {
+                    CLog.Error("Error loading compiled PartyMode assembly " + outputPath + ": " + e.Message);
+                    return null;
+                }
+            }
+        }
+
+        private static IEnumerable<MetadataReference> _GetCompilerReferences()
+        {
+            var paths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
+            if (platformAssemblies != null)
+            {
+                foreach (var path in platformAssemblies.Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    paths[Path.GetFileName(path)] = path;
+                }
+            }
+
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location)))
+            {
+                paths[Path.GetFileName(assembly.Location)] = assembly.Location;
+            }
+
+            paths[Path.GetFileName(typeof(IPartyMode).Assembly.Location)] = typeof(IPartyMode).Assembly.Location;
+
+            return paths.Values.Where(_HasMetadata).Select(p => MetadataReference.CreateFromFile(p));
+        }
+
+        private static bool _HasMetadata(string path)
+        {
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                using (var reader = new PEReader(stream))
+                {
+                    return reader.HasMetadata;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
             }
         }
 

@@ -16,7 +16,6 @@
 #endregion
 
 using System;
-using System.Windows.Forms;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
@@ -231,7 +230,7 @@ namespace Vocaluxe.Screens
         {
             if (CBackgroundMusic.VideoEnabled && _VideoPreview && CBackgroundMusic.SongHasVideo)
             {
-                _Statics[_StaticCover].Texture = CBackgroundMusic.GetVideoTexture();
+                _Statics[_StaticCover].Texture = CBackgroundMusic.GetVideoTexture() ?? CBackgroundMusic.Cover;
             }
             else
             {

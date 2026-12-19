@@ -25,6 +25,8 @@ namespace Vocaluxe.Lib.Sound.Playback.GstreamerSharp
 {
     class CGstreamerSharpAudioStream : CAudioStreamBase
     {
+        private const ulong _PrescanTimeout = 5UL * 1000 * 1000 * 1000;
+
         private Element _Element;
         private bool _FileOpened;
 
@@ -235,14 +237,25 @@ namespace Vocaluxe.Lib.Sound.Playback.GstreamerSharp
             }
 
             _Element["audio-sink"] = audioSinkBin;
-            _Element["flags"] = 1 << 1;
+#if WIN
+            _Element["flags"] = 1 << 1; // GST_PLAY_FLAG_AUDIO
+#else
+            // GST_PLAY_FLAG_AUDIO | GST_PLAY_FLAG_SOFT_VOLUME: without soft volume playbin passes the volume to the audio sink,
+            // which ignores it on macOS (osxaudiosink), so volume settings and fades had no effect
+            _Element["flags"] = (1 << 1) | (1 << 4);
+#endif
             _Element["uri"] = new Uri(_Medium).AbsoluteUri;
+            _Element.Connect("about-to-finish", _OnAboutToFinish);
             _Element.SetState(State.Paused);
 
-            // Passing CLOCK_TIME_NONE here causes the pipeline to block for a long time so with
-            // prescan enabled the pipeline will wait 500ms for stream to initialize and then continue
-            // if it takes more than 500ms, duration queries will be performed asynchronously
-            var msg = _Element.Bus.TimedPopFiltered(prescan ? ulong.MaxValue : 0L, MessageType.AsyncDone | MessageType.Error);
+            // With prescan enabled the pipeline waits up to 5 s for the stream to initialize,
+            // if it takes longer, duration queries will be performed asynchronously
+            var msg = _Element.Bus.TimedPopFiltered(prescan ? _PrescanTimeout : 0L, MessageType.AsyncDone | MessageType.Error);
+            if (prescan && (msg == null || msg.Handle == IntPtr.Zero))
+            {
+                CLog.Warning("Timeout while opening {File}, continuing asynchronously", CLog.Params(_Medium));
+            }
+
             if (!_OnMessage(msg))
             {
                 _Dispose(true);
@@ -329,6 +342,22 @@ namespace Vocaluxe.Lib.Sound.Playback.GstreamerSharp
             if (_Element != null)
             {
                 _Element["volume"] = Volume * VolumeMax;
+            }
+        }
+
+        private void _OnAboutToFinish(object sender, GLib.SignalArgs args)
+        {
+            if (!_Loop)
+            {
+                return;
+            }
+
+            lock (_ElementLock)
+            {
+                if (_Element != null)
+                {
+                    _Element["uri"] = new Uri(_Medium).AbsoluteUri;
+                }
             }
         }
 

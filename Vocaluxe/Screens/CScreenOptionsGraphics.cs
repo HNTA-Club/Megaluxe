@@ -17,19 +17,23 @@
 
 using System;
 using System.IO;
-using System.Windows.Forms;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
 
 namespace Vocaluxe.Screens
 {
-    public class CScreenOptionsGraphics : CMenu
+    public class CScreenOptionsGraphics : CScreenOptionsBase
     {
         // Version number for theme files. Increment it, if you've changed something on the theme files!
         protected override int _ScreenVersion
         {
-            get { return 1; }
+            get { return 2; }
+        }
+
+        protected override EScreen _OptionsScreen
+        {
+            get { return EScreen.OptionsGraphics; }
         }
 
         private const string _SelectSlideTextureQuality = "SelectSlideTextureQuality";
@@ -39,7 +43,8 @@ namespace Vocaluxe.Screens
         private const string _TextWarningRestart = "TextWarningRestart";
         private const string _StaticWarningRestart = "StaticWarningRestart";
         private const string _ButtonExit = "ButtonExit";
-        private static readonly string[] CoverSizes = { "32", "64", "128", "256", "512", "1024" };
+        private static readonly string[] CoverSizes = { "256", "512", "768", "1024" };
+        private int _LoadedCoverSizeIndex;
 
         private int _WarningStream = -1;
         private bool _HasPlayedWarningSound = false;
@@ -65,80 +70,78 @@ namespace Vocaluxe.Screens
         public override void LoadTheme(string xmlPath)
         {
             base.LoadTheme(xmlPath);
+            _SelectSlides[_SelectSlideTextureQuality].SetValues<ETextureQuality>((int)CConfig.Config.Graphics.TextureQuality);
 
-            if (_SelectSlides.ContainsKey(_SelectSlideTextureQuality))
+            _SelectSlides[_SelectSlideCoverSize].AddValues(CoverSizes);
+            var currentCoverSize = CConfig.Config.Graphics.CoverSize;
+            var index = Array.IndexOf(CoverSizes, currentCoverSize.ToString());
+            if (index < 0)
             {
-                _SelectSlides[_SelectSlideTextureQuality].SetValues<ETextureQuality>((int)CConfig.Config.Graphics.TextureQuality);
+                index = Array.FindIndex(CoverSizes, size => int.Parse(size) >= currentCoverSize);
+                if (index < 0)
+                {
+                    index = CoverSizes.Length - 1;
+                }
             }
 
-            if (_SelectSlides.ContainsKey(_SelectSlideCoverSize))
-            {
-                _SelectSlides[_SelectSlideCoverSize].AddValues(CoverSizes);
-                var currentCoverSize = CConfig.Config.Graphics.CoverSize;
-                var index = Array.IndexOf(CoverSizes, currentCoverSize.ToString());
-                _SelectSlides[_SelectSlideCoverSize].Selection = index;
-            }
+            _SelectSlides[_SelectSlideCoverSize].Selection = index;
+            _LoadedCoverSizeIndex = index;
 
-            if (_SelectSlides.ContainsKey(_SelectSlideFullScreen))
-            {
-                _SelectSlides[_SelectSlideFullScreen].SetValues<EOffOn>((int)CConfig.Config.Graphics.FullScreen);
-                _SelectSlides[_SelectSlideFullScreen].Selection = (int)CConfig.Config.Graphics.FullScreen;
-            }
+            _SelectSlides[_SelectSlideFullScreen].SetValues<EOffOn>((int)CConfig.Config.Graphics.FullScreen);
+            _SelectSlides[_SelectSlideFullScreen].Selection = (int)CConfig.Config.Graphics.FullScreen;
 
-            if (_SelectSlides.ContainsKey(_SelectSlideStretch))
-            {
-                _SelectSlides[_SelectSlideStretch].SetValues<EOffOn>((int)CConfig.Config.Graphics.Stretch);
-                _SelectSlides[_SelectSlideStretch].Selection = (int)CConfig.Config.Graphics.Stretch;
-            }
+            _SelectSlides[_SelectSlideStretch].SetValues<EOffOn>((int)CConfig.Config.Graphics.Stretch);
+            _SelectSlides[_SelectSlideStretch].Selection = (int)CConfig.Config.Graphics.Stretch;
 
-            if (_Texts.ContainsKey(_TextWarningRestart))
-            {
-                _Texts[_TextWarningRestart].Visible = false;
-            }
-
-            if (_Statics.ContainsKey(_StaticWarningRestart))
-            {
-                _Statics[_StaticWarningRestart].Visible = false;
-            }
+            _Texts[_TextWarningRestart].Visible = false;
+            _Statics[_StaticWarningRestart].Visible = false;
         }
 
         public override bool HandleInput(SKeyEvent keyEvent)
         {
+            if (_HandleNavigationInput(keyEvent))
+            {
+                return true;
+            }
+
             base.HandleInput(keyEvent);
 
-            switch (keyEvent.Key)
+            if (!keyEvent.KeyPressed)
             {
-                case Keys.Escape:
-                case Keys.Back:
-                    _SaveConfig();
-                    CGraphics.FadeTo(EScreen.Options);
-                    _LeaveScreen();
-                    break;
-
-                case Keys.S:
-                    CParty.SetNormalGameMode();
-                    _SaveConfig();
-                    CGraphics.FadeTo(EScreen.Song);
-                    _LeaveScreen();
-                    break;
-
-                case Keys.Enter:
-                    if (_Buttons.ContainsKey(_ButtonExit) && _Buttons[_ButtonExit].Selected)
-                    {
+                switch (keyEvent.Key)
+                {
+                    case Keys.Escape:
+                    case Keys.Back:
                         _SaveConfig();
-                        CGraphics.FadeTo(EScreen.Options);
+                        CGraphics.FadeTo(EScreen.Main);
                         _LeaveScreen();
-                    }
+                        break;
 
-                    break;
+                    case Keys.S:
+                        CParty.SetNormalGameMode();
+                        _SaveConfig();
+                        CGraphics.FadeTo(EScreen.Song);
+                        _LeaveScreen();
+                        break;
 
-                case Keys.Left:
-                    _SaveConfig();
-                    break;
+                    case Keys.Enter:
+                        if (_Buttons[_ButtonExit].Selected)
+                        {
+                            _SaveConfig();
+                            CGraphics.FadeTo(EScreen.Main);
+                            _LeaveScreen();
+                        }
 
-                case Keys.Right:
-                    _SaveConfig();
-                    break;
+                        break;
+
+                    case Keys.Left:
+                        _SaveConfig();
+                        break;
+
+                    case Keys.Right:
+                        _SaveConfig();
+                        break;
+                }
             }
 
             return true;
@@ -146,21 +149,26 @@ namespace Vocaluxe.Screens
 
         public override bool HandleMouse(SMouseEvent mouseEvent)
         {
+            if (_HandleNavigationMouse(mouseEvent))
+            {
+                return true;
+            }
+
             base.HandleMouse(mouseEvent);
 
             if (mouseEvent.RB)
             {
                 _SaveConfig();
-                CGraphics.FadeTo(EScreen.Options);
+                CGraphics.FadeTo(EScreen.Main);
                 _LeaveScreen();
             }
 
             if (mouseEvent.LB && _IsMouseOverCurSelection(mouseEvent))
             {
                 _SaveConfig();
-                if (_Buttons.ContainsKey(_ButtonExit) && _Buttons[_ButtonExit].Selected)
+                if (_Buttons[_ButtonExit].Selected)
                 {
-                    CGraphics.FadeTo(EScreen.Options);
+                    CGraphics.FadeTo(EScreen.Main);
                     _LeaveScreen();
                 }
             }
@@ -168,9 +176,15 @@ namespace Vocaluxe.Screens
             return true;
         }
 
+        public override void OnShow()
+        {
+            base.OnShow();
+            _HasPlayedWarningSound = false;
+        }
+
         public override bool UpdateGame()
         {
-            if (_Texts.ContainsKey(_TextWarningRestart) && _Texts[_TextWarningRestart].Visible && !_HasPlayedWarningSound)
+            if (_Texts[_TextWarningRestart].Visible && !_HasPlayedWarningSound)
             {
                 _WarningStream = CScreenOptionsGraphics.PlaySound(ESounds.Warning, CConfig.SoundEffectVolume);
                 _HasPlayedWarningSound = true;
@@ -182,56 +196,36 @@ namespace Vocaluxe.Screens
         private void _SaveConfig()
         {
             // Detect Texture quality change
-            if (_SelectSlides.ContainsKey(_SelectSlideTextureQuality))
+            var _currentTextureQuality = CConfig.Config.Graphics.TextureQuality;
+            var _newTextureQuality = (ETextureQuality)_SelectSlides[_SelectSlideTextureQuality].Selection;
+            if (_currentTextureQuality != _newTextureQuality)
             {
-                var currentTextureQuality = CConfig.Config.Graphics.TextureQuality;
-                var newTextureQuality = (ETextureQuality)_SelectSlides[_SelectSlideTextureQuality].Selection;
-                if (currentTextureQuality != newTextureQuality)
-                {
-                    if (_Texts.ContainsKey(_TextWarningRestart))
-                    {
-                        _Texts[_TextWarningRestart].Visible = true;
-                    }
-
-                    if (_Statics.ContainsKey(_StaticWarningRestart))
-                    {
-                        _Statics[_StaticWarningRestart].Visible = true;
-                    }
-
-                    CConfig.Config.Graphics.TextureQuality = newTextureQuality;
-                }
+                _Texts[_TextWarningRestart].Visible = true;
+                _Statics[_StaticWarningRestart].Visible = true;
+                CConfig.Config.Graphics.TextureQuality = _newTextureQuality;
+            }
+            else
+            {
+                CConfig.Config.Graphics.TextureQuality = _newTextureQuality;
             }
 
             // Detect Cover size change
-            if (_SelectSlides.ContainsKey(_SelectSlideCoverSize) && _SelectSlides[_SelectSlideCoverSize].Selection >= 0 && _SelectSlides[_SelectSlideCoverSize].Selection < CoverSizes.Length)
+            var selectedValue = CoverSizes[_SelectSlides[_SelectSlideCoverSize].Selection];
+            var currentCoverSize = CConfig.Config.Graphics.CoverSize;
+            var newCoverSize = _SelectSlides[_SelectSlideCoverSize].Selection == _LoadedCoverSizeIndex ? currentCoverSize : int.Parse(selectedValue);
+            if (currentCoverSize != newCoverSize)
             {
-                var selectedValue = CoverSizes[_SelectSlides[_SelectSlideCoverSize].Selection];
-                var currentCoverSize = CConfig.Config.Graphics.CoverSize;
-                if (int.TryParse(selectedValue, out var newCoverSize) && currentCoverSize != newCoverSize)
-                {
-                    if (_Texts.ContainsKey(_TextWarningRestart))
-                    {
-                        _Texts[_TextWarningRestart].Visible = true;
-                    }
-
-                    if (_Statics.ContainsKey(_StaticWarningRestart))
-                    {
-                        _Statics[_StaticWarningRestart].Visible = true;
-                    }
-
-                    CConfig.Config.Graphics.CoverSize = newCoverSize;
-                }
+                _Texts[_TextWarningRestart].Visible = true;
+                _Statics[_StaticWarningRestart].Visible = true;
+                CConfig.Config.Graphics.CoverSize = newCoverSize;
+            }
+            else
+            {
+                CConfig.Config.Graphics.CoverSize = newCoverSize;
             }
 
-            if (_SelectSlides.ContainsKey(_SelectSlideFullScreen))
-            {
-                CConfig.Config.Graphics.FullScreen = (EOffOn)_SelectSlides[_SelectSlideFullScreen].Selection;
-            }
-
-            if (_SelectSlides.ContainsKey(_SelectSlideStretch))
-            {
-                CConfig.Config.Graphics.Stretch = (EOffOn)_SelectSlides[_SelectSlideStretch].Selection;
-            }
+            CConfig.Config.Graphics.FullScreen = (EOffOn)_SelectSlides[_SelectSlideFullScreen].Selection;
+            CConfig.Config.Graphics.Stretch = (EOffOn)_SelectSlides[_SelectSlideStretch].Selection;
 
             CConfig.SaveConfig();
         }
@@ -243,6 +237,12 @@ namespace Vocaluxe.Screens
                 CSound.Close(_WarningStream);
                 _WarningStream = -1;
             }
+        }
+
+        protected override void _SaveOptions()
+        {
+            _SaveConfig();
+            _LeaveScreen();
         }
     }
 }

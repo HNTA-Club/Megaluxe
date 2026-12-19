@@ -65,6 +65,22 @@ namespace Vocaluxe.Base
             }
         }
 
+        public static void BeginSongInfoCache()
+        {
+            if (_HighscoreDB != null)
+            {
+                _HighscoreDB.BeginSongInfoCache();
+            }
+        }
+
+        public static void EndSongInfoCache()
+        {
+            if (_HighscoreDB != null)
+            {
+                _HighscoreDB.EndSongInfoCache();
+            }
+        }
+
         public static bool GetDataBaseSongInfos(string artist, string title, out int numPlayed, out DateTime dateAdded, out int highscoreId, out DateTime lastPlayed, out int highScore)
         {
             if (_HighscoreDB == null)
@@ -78,6 +94,21 @@ namespace Vocaluxe.Base
             }
 
             return _HighscoreDB.GetDataBaseSongInfos(artist, title, out numPlayed, out dateAdded, out highscoreId, out lastPlayed, out highScore);
+        }
+
+        public static List<SDBStatisticsScore> LoadRecentScores(int count)
+        {
+            return _HighscoreDB == null ? new List<SDBStatisticsScore>() : _HighscoreDB.LoadRecentScores(count);
+        }
+
+        public static List<SDBStatisticsScore> LoadTopScores(EGameDifficulty difficulty, int count)
+        {
+            return _HighscoreDB == null ? new List<SDBStatisticsScore>() : _HighscoreDB.LoadTopScores(difficulty, count);
+        }
+
+        public static List<SDBPlayerStatistics> LoadPlayerStatistics()
+        {
+            return _HighscoreDB == null ? new List<SDBPlayerStatistics>() : _HighscoreDB.LoadPlayerStatistics();
         }
 
         public static List<SDBScoreEntry> LoadScore(int songId, EGameMode gameMode, EHighscoreStyle style)

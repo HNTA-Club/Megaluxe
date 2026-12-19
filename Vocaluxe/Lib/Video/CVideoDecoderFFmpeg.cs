@@ -16,7 +16,9 @@
 #endregion
 
 using System.Collections.Generic;
-using Vocaluxe.Lib.Video.Acinerella;
+using System.Threading.Tasks;
+using Vocaluxe.Base;
+using Vocaluxe.Lib.Video.FFmpeg;
 using VocaluxeLib;
 
 namespace Vocaluxe.Lib.Video
@@ -29,6 +31,8 @@ namespace Vocaluxe.Lib.Video
         public bool Init()
         {
             CloseAll();
+            var hardwareDecoding = CConfig.Config.Video.HardwareDecoding == EOffOn.TR_CONFIG_ON;
+            Task.Run(() => CFFmpegDecoder.Preload(hardwareDecoding));
             return true;
         }
 

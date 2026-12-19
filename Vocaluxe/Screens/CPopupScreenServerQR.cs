@@ -15,10 +15,10 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
-using System.Windows.Forms;
 using QRCoder;
+using SkiaSharp;
 using Vocaluxe.Base;
-using Vocaluxe.Base.Server;
+using Vocaluxe.Base.Web;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
 using VocaluxeLib.Menu;
@@ -33,7 +33,8 @@ namespace Vocaluxe.Screens
             get { return 2; }
         }
 
-        private CTextureRef _QRServerAddress;
+        private static CTextureRef _QRServerAddress;
+        private static string _QRAddress;
         private const string _StaticQRServer = "StaticQRServer";
 
         private const string _TextServerAddress = "TextServerAddress";
@@ -50,16 +51,11 @@ namespace Vocaluxe.Screens
         public override void OnShow()
         {
             base.OnShow();
-            if (_QRServerAddress == null)
-            {
-                _GenerateQRs();
-                _Statics[_StaticQRServer].Texture = _QRServerAddress;
-                _Texts[_TextServerAddress].Text = CVocaluxeServer.GetServerAddress();
-            }
-
-            _Texts[_TextServerAddress].Visible = CVocaluxeServer.IsServerRunning();
-            _Statics[_StaticQRServer].Visible = CVocaluxeServer.IsServerRunning();
-            _Texts[_TextServerNotRunning].Visible = !CVocaluxeServer.IsServerRunning();
+            _Statics[_StaticQRServer].Texture = GetServerQR();
+            _Texts[_TextServerAddress].Text = CWebServer.GetServerAddress();
+            _Texts[_TextServerAddress].Visible = CWebServer.IsServerRunning();
+            _Statics[_StaticQRServer].Visible = CWebServer.IsServerRunning();
+            _Texts[_TextServerNotRunning].Visible = !CWebServer.IsServerRunning();
         }
 
         public override bool HandleMouse(SMouseEvent mouseEvent)
@@ -91,13 +87,28 @@ namespace Vocaluxe.Screens
             return true;
         }
 
-        private void _GenerateQRs()
+        public static CTextureRef GetServerQR()
+        {
+            if (_QRServerAddress == null || _QRAddress != CWebServer.GetServerAddress())
+            {
+                _GenerateQRs();
+            }
+
+            return _QRServerAddress;
+        }
+
+        private static void _GenerateQRs()
         {
             var qr = new QRCodeGenerator();
 
             //ServerAddress
-            var qrcode = qr.CreateQrCode(CVocaluxeServer.GetServerAddress(), QRCodeGenerator.ECCLevel.H);
-            _QRServerAddress = CDraw.AddTexture(qrcode.GetGraphic(20));
+            CDraw.RemoveTexture(ref _QRServerAddress);
+            _QRAddress = CWebServer.GetServerAddress();
+            var qrcode = qr.CreateQrCode(_QRAddress, QRCodeGenerator.ECCLevel.H);
+            using (var bitmap = SKBitmap.Decode(new PngByteQRCode(qrcode).GetGraphic(20)))
+            {
+                _QRServerAddress = CDraw.AddTexture(bitmap);
+            }
         }
     }
 }

@@ -17,10 +17,7 @@
 
 using System.IO;
 using System.Reflection;
-using System.Security;
-using Microsoft.Win32;
 using Vocaluxe.Base;
-using VocaluxeLib.Log;
 
 namespace Vocaluxe
 {
@@ -29,148 +26,32 @@ namespace Vocaluxe
     /// </summary>
     static class CProgrammHelper
     {
-        private static bool _CheckUninstallKey(string name, string key)
-        {
-            using (var rk = Registry.LocalMachine.OpenSubKey(key))
-            {
-                if (rk == null)
-                {
-                    throw new SecurityException();
-                }
-
-                foreach (var skName in rk.GetSubKeyNames())
-                {
-                    using (var sk = rk.OpenSubKey(skName))
-                    {
-                        if (sk == null || sk.GetValue("DisplayName") == null)
-                        {
-                            continue;
-                        }
-
-                        var displayName = sk.GetValue("DisplayName").ToString().ToLower();
-                        if (displayName.Equals(name) || displayName.StartsWith(name) || name.StartsWith(displayName))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static bool _KeyExists(string key)
-        {
-            using (var rk = Registry.LocalMachine.OpenSubKey(key))
-            {
-                if (rk != null)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
+#if LINUX || MAC || INSTALLER
         /// <summary>
-        ///     Checks if a given program is installed by checking the Uninstall registry key.
+        ///     Copies the default profiles (e.g. the guests) from the program folder to the data folder on the first start.
+        ///     The program folder might not be writable (e.g. C:\Program Files), so profiles must be edited in the data folder.
+        ///     Avatars stay in the program folder (see CConfig.AvatarFolders).
         /// </summary>
-        /// <param name="name">Name of the programm. Got to equal the displayname in the key or one needs to be the start of the other one. NOT case sensitive.</param>
-        /// <returns></returns>
-        private static bool _IsProgramInstalled(string name)
+        private static void _CopyDefaultProfiles()
         {
-            const string baseKey = @"SOFTWARE\";
-            const string baseKey64 = @"SOFTWARE\WoW6432Node\";
-            const string uninstallKey = @"Microsoft\Windows\CurrentVersion\Uninstall";
-            name = name.ToLower();
-            return _CheckUninstallKey(name, baseKey + uninstallKey) || (_KeyExists(baseKey64) && _CheckUninstallKey(name, baseKey64 + uninstallKey));
+            var profilePath = Path.Combine(CSettings.DataFolder, CSettings.FolderNameProfiles);
+            var defaultProfileDir = new DirectoryInfo(Path.Combine(CSettings.ProgramFolder, CSettings.FolderNameProfiles));
+            if (Directory.Exists(profilePath) || !defaultProfileDir.Exists)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(profilePath);
+            foreach (var file in defaultProfileDir.GetFiles("*.xml"))
+            {
+                file.CopyTo(Path.Combine(profilePath, file.Name), false);
+            }
         }
-
-        private static bool _IsVC2010Installed()
-        {
-            //Note: Maybe check for x64 or x86
-            return _IsProgramInstalled("Microsoft Visual C++ 2010");
-        }
-
-        private static bool _IsVC2015To2022Installed()
-        {
-            const string baseKey = @"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\";
-            const string wow6432BaseKey = @"SOFTWARE\Wow6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\";
-
-#if ARCH_X64
-            string[] arches = { "x64" };
-#elif ARCH_X86
-            string[] arches = { "x86" };
-#else
-            string[] arches = { "x86", "x64" };
 #endif
-
-            foreach (var arch in arches)
-            {
-                using (var rk = Registry.LocalMachine.OpenSubKey(baseKey + arch) ??
-                                Registry.LocalMachine.OpenSubKey(wow6432BaseKey + arch))
-                {
-                    if (rk == null)
-                    {
-                        continue;
-                    }
-
-                    var installed = rk.GetValue("Installed");
-                    if (installed == null)
-                    {
-                        continue;
-                    }
-
-                    int installedValue;
-                    if (int.TryParse(installed.ToString(), out installedValue) && installedValue == 1)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        private static void _EnsureDataFolderExists()
-        {
-            if (!Directory.Exists(CSettings.DataFolder))
-            {
-                Directory.CreateDirectory(CSettings.DataFolder);
-                // copy default profiles to DataFolder instead of adding ProgramFolder to CConfig.ProfileFolders
-                // because we want to be able to edit them, but might not have permission to write to ProgramFolder
-                var profilePath = Path.Combine(CSettings.DataFolder, CSettings.FolderNameProfiles);
-                Directory.CreateDirectory(profilePath);
-                var defaultProfileDir = new DirectoryInfo(Path.Combine(CSettings.ProgramFolder, CSettings.FolderNameProfiles));
-                var files = defaultProfileDir.GetFiles();
-                foreach (var file in files)
-                {
-                    var newPath = Path.Combine(profilePath, file.Name);
-                    file.CopyTo(newPath, false);
-                }
-            }
-        }
 
         public static bool CheckRequirements()
         {
-#if WIN
-            if (!_IsVC2010Installed())
-            {
-                CLog.Fatal(
-                    "VC++ 2010 Redistributables are missing. Please install them first.\r\nDownload: https://www.microsoft.com/download/details.aspx?id=26999");
-                return false;
-            }
-
-            if (!_IsVC2015To2022Installed())
-            {
-                CLog.Fatal(
-                    "VC++ 2015-2022 Redistributables are missing. Please install them first.\r\n" +
-                    "Download x64: https://aka.ms/vc14/vc_redist.x64.exe\r\n" +
-                    "Download x86: https://aka.ms/vc14/vc_redist.x86.exe");
-                return false;
-            }
-
-#endif //TODO: check for dependencies on linux?
+            //TODO: check for dependencies on linux?
             return true;
         }
 
@@ -182,10 +63,13 @@ namespace Vocaluxe
 #if ARCH_X64
             var path = "x64";
 #endif
+#if ARCH_ARM64
+            var path = "arm64";
+#endif
             path = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location) + Path.DirectorySeparatorChar + path;
             COSFunctions.AddEnvironmentPath(path);
-#if LINUX
-            _EnsureDataFolderExists();
+#if LINUX || MAC || INSTALLER
+            _CopyDefaultProfiles();
 #endif
         }
     }

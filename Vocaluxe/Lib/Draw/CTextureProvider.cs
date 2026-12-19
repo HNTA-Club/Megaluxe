@@ -19,12 +19,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using SkiaSharp;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
@@ -56,6 +56,7 @@ namespace Vocaluxe.Lib.Draw
             public readonly Size DataSize;
             public readonly object Data;
             public readonly EQueueAction Action;
+            public readonly int TextureId;
 
             /// <summary>
             ///     Creates a new Queue entry
@@ -63,12 +64,22 @@ namespace Vocaluxe.Lib.Draw
             /// <param name="textureOrRef">TTextureType or CTextureRef</param>
             /// <param name="action"></param>
             /// <param name="data">Texture data as a bitmap</param>
-            public STextureQueue(object textureOrRef, EQueueAction action, Bitmap data)
+            public STextureQueue(object textureOrRef, EQueueAction action, SKBitmap data)
             {
                 TextureOrRef = textureOrRef;
                 Action = action;
                 Data = data;
                 DataSize = new Size();
+                TextureId = -1;
+            }
+
+            public STextureQueue(CTextureRef textureRef, int textureId)
+            {
+                TextureOrRef = textureRef;
+                Action = EQueueAction.Delete;
+                Data = null;
+                DataSize = new Size();
+                TextureId = textureId;
             }
 
             /// <summary>
@@ -84,6 +95,7 @@ namespace Vocaluxe.Lib.Draw
                 Action = action;
                 DataSize = dataSize;
                 Data = data;
+                TextureId = -1;
             }
         }
 
@@ -106,6 +118,8 @@ namespace Vocaluxe.Lib.Draw
         // Maps texturePaths to textures. Texture may have already been disposed (RefCount<=0)
         private readonly Dictionary<string, STextureCacheEntry> _TextureCache = new Dictionary<string, STextureCacheEntry>();
         private readonly Queue<STextureQueue> _TextureQueue = new Queue<STextureQueue>();
+        private const int _MaxQueueTimePerFrameMs = 8;
+        private readonly Stopwatch _QueueTimer = new Stopwatch();
         private readonly Dictionary<string, Task<Size>> _BitmapsLoading = new Dictionary<string, Task<Size>>();
         private int _TextureCount;
 
@@ -173,15 +187,15 @@ namespace Vocaluxe.Lib.Draw
             switch (CConfig.Config.Graphics.TextureQuality)
             {
                 case ETextureQuality.TR_CONFIG_TEXTURE_LOWEST:
-                    return 128 * 128;
+                    return 960 * 540;
                 case ETextureQuality.TR_CONFIG_TEXTURE_LOW:
-                    return 256 * 128;
+                    return 1280 * 720;
                 case ETextureQuality.TR_CONFIG_TEXTURE_MEDIUM:
-                    return 512 * 256;
+                    return 1920 * 1080;
                 case ETextureQuality.TR_CONFIG_TEXTURE_HIGH:
-                    return 1024 * 512;
+                    return 2560 * 1440;
                 case ETextureQuality.TR_CONFIG_TEXTURE_HIGHEST:
-                    return CSettings.RenderW * CSettings.RenderH;
+                    return 3840 * 2160;
                 default:
                     throw new ArgumentException();
             }
@@ -278,9 +292,9 @@ namespace Vocaluxe.Lib.Draw
         /// </summary>
         /// <param name="texture"></param>
         /// <param name="bmp"></param>
-        private void _WriteBitmapToTexture(ref TTextureType texture, Bitmap bmp)
+        private void _WriteBitmapToTexture(ref TTextureType texture, SKBitmap bmp)
         {
-            Bitmap bmp2 = null;
+            SKBitmap bmp2 = null;
             try
             {
                 var size = _GetNewTextureSize(bmp.GetSize());
@@ -291,7 +305,7 @@ namespace Vocaluxe.Lib.Draw
                 }
 
                 //Fill the new Bitmap with the texture data
-                var bmpData = bmp.LockBits(bmp.GetRect(), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                var bmpData = bmp.ToBgra();
                 if (texture == null)
                 {
                     texture = _CreateTexture(size);
@@ -301,8 +315,11 @@ namespace Vocaluxe.Lib.Draw
                     texture.DataSize = size;
                 }
 
-                _WriteDataToTexture(texture, bmpData.Scan0);
-                bmp.UnlockBits(bmpData);
+                _WriteDataToTexture(texture, bmpData.GetPixels());
+                if (bmpData != bmp)
+                {
+                    bmpData.Dispose();
+                }
             }
             finally
             {
@@ -492,9 +509,16 @@ namespace Vocaluxe.Lib.Draw
             _EnsureMainThread();
             lock (_TextureQueue)
             {
-                while (_TextureQueue.Count > 0)
+                _QueueTimer.Restart();
+                while (_TextureQueue.Count > 0 && _QueueTimer.ElapsedMilliseconds < _MaxQueueTimePerFrameMs)
                 {
                     var q = _TextureQueue.Dequeue();
+
+                    if (q.Action == EQueueAction.Delete)
+                    {
+                        _RemoveTexture((CTextureRef)q.TextureOrRef, q.TextureId);
+                        continue;
+                    }
 
                     if (q.Action == EQueueAction.Add)
                     {
@@ -503,7 +527,7 @@ namespace Vocaluxe.Lib.Draw
                         Debug.Assert(!oldTexture.IsLoaded);
                         if (oldTexture.RefCount <= 0)
                         {
-                            var bmp = q.Data as Bitmap;
+                            var bmp = q.Data as SKBitmap;
                             if (bmp != null)
                             {
                                 bmp.Dispose();
@@ -514,9 +538,9 @@ namespace Vocaluxe.Lib.Draw
 
                         TTextureType texture = null;
                         // ReSharper disable CanBeReplacedWithTryCastAndCheckForNull
-                        if (q.Data is Bitmap)
+                        if (q.Data is SKBitmap)
                         {
-                            var bmp = (Bitmap)q.Data;
+                            var bmp = (SKBitmap)q.Data;
                             _WriteBitmapToTexture(ref texture, bmp);
                             bmp.Dispose();
                         }
@@ -536,9 +560,15 @@ namespace Vocaluxe.Lib.Draw
                     {
                         var textureRef = q.TextureOrRef as CTextureRef;
                         Debug.Assert(textureRef != null, "Queued type is wrong");
-                        if (!_Textures.ContainsKey(textureRef.Id))
+                        bool textureExists;
+                        lock (_Textures)
                         {
-                            var bmp = q.Data as Bitmap;
+                            textureExists = _Textures.ContainsKey(textureRef.Id);
+                        }
+
+                        if (!textureExists)
+                        {
+                            var bmp = q.Data as SKBitmap;
                             if (bmp != null)
                             {
                                 bmp.Dispose();
@@ -550,9 +580,9 @@ namespace Vocaluxe.Lib.Draw
                         if (q.Action == EQueueAction.Update)
                         {
                             // ReSharper disable CanBeReplacedWithTryCastAndCheckForNull
-                            if (q.Data is Bitmap)
+                            if (q.Data is SKBitmap)
                             {
-                                var bmp = (Bitmap)q.Data;
+                                var bmp = (SKBitmap)q.Data;
                                 UpdateTexture(textureRef, bmp);
                                 bmp.Dispose();
                             }
@@ -565,10 +595,6 @@ namespace Vocaluxe.Lib.Draw
                                 throw new ArgumentException("q.Data is of invalid type");
                             }
                             // ReSharper restore CanBeReplacedWithTryCastAndCheckForNull
-                        }
-                        else if (q.Action == EQueueAction.Delete)
-                        {
-                            RemoveTexture(ref textureRef);
                         }
                     }
                 }
@@ -615,7 +641,7 @@ namespace Vocaluxe.Lib.Draw
         /// <param name="bmp"></param>
         /// <param name="action"></param>
         /// <param name="asyncResize">True if resizing should be done in an extra thread</param>
-        private void _EnqueueTextureAddOrUpdate(Object texture, Bitmap bmp, EQueueAction action, bool asyncResize)
+        private void _EnqueueTextureAddOrUpdate(Object texture, SKBitmap bmp, EQueueAction action, bool asyncResize)
         {
             Debug.Assert(action == EQueueAction.Add || action == EQueueAction.Update);
             Debug.Assert(action != EQueueAction.Add || texture is TTextureType);
@@ -646,9 +672,9 @@ namespace Vocaluxe.Lib.Draw
         /// <param name="texture"></param>
         /// <param name="bmp"></param>
         /// <param name="action"></param>
-        private void _ResizeTextureAndEnqueue(object texture, Bitmap bmp, EQueueAction action)
+        private void _ResizeTextureAndEnqueue(object texture, SKBitmap bmp, EQueueAction action)
         {
-            var bmp2 = bmp.Resize(_GetNewTextureSize(bmp.Size));
+            var bmp2 = bmp.Resize(_GetNewTextureSize(bmp.GetSize()));
             bmp.Dispose();
             lock (_TextureQueue)
             {
@@ -747,7 +773,7 @@ namespace Vocaluxe.Lib.Draw
             return textureRef;
         }
 
-        public CTextureRef AddTexture(Bitmap bmp)
+        public CTextureRef AddTexture(SKBitmap bmp)
         {
             _EnsureMainThread();
             return AddTexture(bmp, null);
@@ -759,7 +785,7 @@ namespace Vocaluxe.Lib.Draw
         /// <param name="bmp">The Bitmap of which the texure will be created from</param>
         /// <param name="texturePath"></param>
         /// <returns>A reference to the texture</returns>
-        public CTextureRef AddTexture(Bitmap bmp, string texturePath)
+        public CTextureRef AddTexture(SKBitmap bmp, string texturePath)
         {
             _EnsureMainThread();
             if (bmp.Height == 0 || bmp.Width == 0)
@@ -814,7 +840,7 @@ namespace Vocaluxe.Lib.Draw
             }
         }
 
-        public CTextureRef EnqueueTexture(Bitmap bmp)
+        public CTextureRef EnqueueTexture(SKBitmap bmp)
         {
             var texture = _CreateTexture(new Size(-1, -1));
             var textureRef = _GetTextureReference(bmp.GetSize(), texture);
@@ -879,7 +905,7 @@ namespace Vocaluxe.Lib.Draw
             return textureRef;
         }
 
-        public void EnqueueTextureUpdate(CTextureRef textureRef, Bitmap bmp)
+        public void EnqueueTextureUpdate(CTextureRef textureRef, SKBitmap bmp)
         {
             _EnqueueTextureAddOrUpdate(textureRef, bmp, EQueueAction.Update, true);
         }
@@ -916,11 +942,14 @@ namespace Vocaluxe.Lib.Draw
                 _DisposeTexture(texture);
                 texture = _CreateAndFillTexture(dataSize, data);
                 texture.RefCount = 1;
-                _Textures[textureRef.Id] = texture;
+                lock (_Textures)
+                {
+                    _Textures[textureRef.Id] = texture;
+                }
             }
         }
 
-        public void UpdateTexture(CTextureRef textureRef, Bitmap bmp)
+        public void UpdateTexture(CTextureRef textureRef, SKBitmap bmp)
         {
             _EnsureMainThread();
             TTextureType texture;
@@ -929,7 +958,7 @@ namespace Vocaluxe.Lib.Draw
                 return;
             }
 
-            var reuseTexture = _IsTextureUsable(texture, bmp.Size);
+            var reuseTexture = _IsTextureUsable(texture, bmp.GetSize());
             if (reuseTexture && texture.RefCount == 1)
             {
                 _WriteBitmapToTexture(ref texture, bmp);
@@ -940,8 +969,42 @@ namespace Vocaluxe.Lib.Draw
                 texture = null;
                 _WriteBitmapToTexture(ref texture, bmp);
                 texture.RefCount = 1;
-                _Textures[textureRef.Id] = texture;
+                lock (_Textures)
+                {
+                    _Textures[textureRef.Id] = texture;
+                }
             }
+        }
+
+        public virtual bool SupportsYuvVideo
+        {
+            get { return false; }
+        }
+
+        protected virtual void _WriteYuvDataToTexture(TTextureType texture, byte[] data, float[] yuvToRgbRows)
+        {
+            throw new NotSupportedException();
+        }
+
+        public void UpdateYuvTexture(ref CTextureRef textureRef, int w, int h, byte[] data, float[] yuvToRgbRows)
+        {
+            _EnsureMainThread();
+            var size = new Size(w, h);
+            TTextureType texture;
+            if (_GetTexture(textureRef, out texture) && texture.DataSize.Equals(size) && texture.Size.Equals(size))
+            {
+                _WriteYuvDataToTexture(texture, data, yuvToRgbRows);
+                return;
+            }
+
+            if (textureRef != null)
+            {
+                RemoveTexture(ref textureRef);
+            }
+
+            texture = _CreateTexture(size);
+            _WriteYuvDataToTexture(texture, data, yuvToRgbRows);
+            textureRef = _GetTextureReference(size, texture);
         }
 
         public CTextureRef CopyTexture(CTextureRef textureRef)
@@ -992,27 +1055,35 @@ namespace Vocaluxe.Lib.Draw
                 {
                     lock (_TextureQueue)
                     {
-                        _TextureQueue.Enqueue(new STextureQueue(textureRef, EQueueAction.Delete, null));
+                        _TextureQueue.Enqueue(new STextureQueue(textureRef, textureRef.Id));
                     }
 
                     textureRef = null;
                     return;
                 }
 
-                lock (_Textures)
-                {
-                    TTextureType t;
-                    if (_Textures.TryGetValue(textureRef.Id, out t))
-                    {
-                        _DisposeTexture(t);
-                        _Textures.Remove(textureRef.Id);
-                    }
-
-                    textureRef.SetRemoved();
-                }
+                _RemoveTexture(textureRef, textureRef.Id);
             }
 
             textureRef = null;
+        }
+
+        private void _RemoveTexture(CTextureRef textureRef, int textureId)
+        {
+            lock (_Textures)
+            {
+                TTextureType t;
+                if (_Textures.TryGetValue(textureId, out t))
+                {
+                    _DisposeTexture(t);
+                    _Textures.Remove(textureId);
+                }
+
+                if (textureRef.Id >= 0)
+                {
+                    textureRef.SetRemoved();
+                }
+            }
         }
 
         public int GetTextureCount()

@@ -15,23 +15,28 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
-using System.Windows.Forms;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
 
 namespace Vocaluxe.Screens
 {
-    public class CScreenOptionsServer : CMenu
+    public class CScreenOptionsServer : CScreenOptionsBase
     {
         // Version number for theme files. Increment it, if you've changed something on the theme files!
         protected override int _ScreenVersion
         {
-            get { return 1; }
+            get { return 3; }
+        }
+
+        protected override EScreen _OptionsScreen
+        {
+            get { return EScreen.OptionsServer; }
         }
 
         private const string _SelectSlideServerActive = "SelectSlideServerActive";
         private const string _SelectSlideServerEncryption = "SelectSlideServerEncryption";
+        private const string _SelectSlideMainMenuQueue = "SelectSlideMainMenuQueue";
         private const string _TextWarningRestart = "TextWarningRestart";
         private const string _StaticWarningRestart = "StaticWarningRestart";
         private const string _ButtonServer = "ButtonServer";
@@ -61,69 +66,67 @@ namespace Vocaluxe.Screens
         public override void LoadTheme(string xmlPath)
         {
             base.LoadTheme(xmlPath);
+            _SelectSlides[_SelectSlideServerActive].SetValues<EOffOn>((int)CConfig.Config.Server.ServerActive);
+            _SelectSlides[_SelectSlideServerEncryption].SetValues<EOffOn>((int)CConfig.Config.Server.ServerEncryption);
 
-            if (_SelectSlides.ContainsKey(_SelectSlideServerActive))
+            if (_SelectSlides.ContainsKey(_SelectSlideMainMenuQueue))
             {
-                _SelectSlides[_SelectSlideServerActive].SetValues<EOffOn>((int)CConfig.Config.Server.ServerActive);
+                _SelectSlides[_SelectSlideMainMenuQueue].SetValues<EOffOn>((int)CConfig.Config.Server.ShowQueueInMainMenu);
             }
 
-            if (_SelectSlides.ContainsKey(_SelectSlideServerEncryption))
-            {
-                _SelectSlides[_SelectSlideServerEncryption].SetValues<EOffOn>((int)CConfig.Config.Server.ServerEncryption);
-            }
-
-            if (_Texts.ContainsKey(_TextWarningRestart))
-            {
-                _Texts[_TextWarningRestart].Visible = false;
-            }
-
-            if (_Statics.ContainsKey(_StaticWarningRestart))
-            {
-                _Statics[_StaticWarningRestart].Visible = false;
-            }
+            _Texts[_TextWarningRestart].Visible = false;
+            _Statics[_StaticWarningRestart].Visible = false;
         }
 
         public override bool HandleInput(SKeyEvent keyEvent)
         {
+            if (_HandleNavigationInput(keyEvent))
+            {
+                return true;
+            }
+
             base.HandleInput(keyEvent);
 
-            switch (keyEvent.Key)
+            if (!keyEvent.KeyPressed)
             {
-                case Keys.Escape:
-                case Keys.Back:
-                    _SaveConfig();
-                    CGraphics.FadeTo(EScreen.Options);
-                    _LeaveScreen();
-                    break;
-
-                case Keys.S:
-                    CParty.SetNormalGameMode();
-                    _SaveConfig();
-                    CGraphics.FadeTo(EScreen.Song);
-                    _LeaveScreen();
-                    break;
-
-                case Keys.Enter:
-                    if (_Buttons.ContainsKey(_ButtonExit) && _Buttons[_ButtonExit].Selected)
-                    {
+                switch (keyEvent.Key)
+                {
+                    case Keys.Escape:
+                    case Keys.Back:
                         _SaveConfig();
-                        CGraphics.FadeTo(EScreen.Options);
+                        CGraphics.FadeTo(EScreen.Main);
                         _LeaveScreen();
-                    }
-                    else if (_Buttons.ContainsKey(_ButtonServer) && _Buttons[_ButtonServer].Selected)
-                    {
-                        CGraphics.ShowPopup(EPopupScreens.PopupServerQR);
-                    }
+                        break;
 
-                    break;
+                    case Keys.S:
+                        CParty.SetNormalGameMode();
+                        _SaveConfig();
+                        CGraphics.FadeTo(EScreen.Song);
+                        _LeaveScreen();
+                        break;
 
-                case Keys.Left:
-                    _SaveConfig();
-                    break;
+                    case Keys.Enter:
+                        if (_Buttons[_ButtonExit].Selected)
+                        {
+                            _SaveConfig();
+                            CGraphics.FadeTo(EScreen.Main);
+                            _LeaveScreen();
+                        }
+                        else if (_Buttons[_ButtonServer].Selected)
+                        {
+                            CGraphics.ShowPopup(EPopupScreens.PopupServerQR);
+                        }
 
-                case Keys.Right:
-                    _SaveConfig();
-                    break;
+                        break;
+
+                    case Keys.Left:
+                        _SaveConfig();
+                        break;
+
+                    case Keys.Right:
+                        _SaveConfig();
+                        break;
+                }
             }
 
             return true;
@@ -131,24 +134,29 @@ namespace Vocaluxe.Screens
 
         public override bool HandleMouse(SMouseEvent mouseEvent)
         {
+            if (_HandleNavigationMouse(mouseEvent))
+            {
+                return true;
+            }
+
             base.HandleMouse(mouseEvent);
 
             if (mouseEvent.RB)
             {
                 _SaveConfig();
-                CGraphics.FadeTo(EScreen.Options);
+                CGraphics.FadeTo(EScreen.Main);
                 _LeaveScreen();
             }
 
             if (mouseEvent.LB && _IsMouseOverCurSelection(mouseEvent))
             {
-                if (_Buttons.ContainsKey(_ButtonExit) && _Buttons[_ButtonExit].Selected)
+                if (_Buttons[_ButtonExit].Selected)
                 {
-                    CGraphics.FadeTo(EScreen.Options);
+                    CGraphics.FadeTo(EScreen.Main);
                     _SaveConfig();
                     _LeaveScreen();
                 }
-                else if (_Buttons.ContainsKey(_ButtonServer) && _Buttons[_ButtonServer].Selected)
+                else if (_Buttons[_ButtonServer].Selected)
                 {
                     CGraphics.ShowPopup(EPopupScreens.PopupServerQR);
                 }
@@ -157,9 +165,15 @@ namespace Vocaluxe.Screens
             return true;
         }
 
+        public override void OnShow()
+        {
+            base.OnShow();
+            _HasPlayedWarningSound = false;
+        }
+
         public override bool UpdateGame()
         {
-            if (_Texts.ContainsKey(_TextWarningRestart) && _Texts[_TextWarningRestart].Visible && !_HasPlayedWarningSound)
+            if (_Texts[_TextWarningRestart].Visible && !_HasPlayedWarningSound)
             {
                 _WarningStream = CScreenOptionsServer.PlaySound(ESounds.Warning, CConfig.SoundEffectVolume);
                 _HasPlayedWarningSound = true;
@@ -171,55 +185,38 @@ namespace Vocaluxe.Screens
         private void _SaveConfig()
         {
             // Detect server activation change
-            if (_SelectSlides.ContainsKey(_SelectSlideServerActive))
+            var _currentServerActive = (int)CConfig.Config.Server.ServerActive;
+            var _newServerActive = _SelectSlides[_SelectSlideServerActive].Selection;
+
+            if (_currentServerActive != _newServerActive)
             {
-                var _currentServerActive = (int)CConfig.Config.Server.ServerActive;
-                var _newServerActive = _SelectSlides[_SelectSlideServerActive].Selection;
-
-                if (_currentServerActive != _newServerActive)
-                {
-                    if (_Texts.ContainsKey(_TextWarningRestart))
-                    {
-                        _Texts[_TextWarningRestart].Visible = true;
-                    }
-
-                    if (_Statics.ContainsKey(_StaticWarningRestart))
-                    {
-                        _Statics[_StaticWarningRestart].Visible = true;
-                    }
-
-                    CConfig.Config.Server.ServerActive = (EOffOn)_newServerActive;
-                }
-                else
-                {
-                    CConfig.Config.Server.ServerActive = (EOffOn)_newServerActive;
-                }
+                _Texts[_TextWarningRestart].Visible = true;
+                _Statics[_StaticWarningRestart].Visible = true;
+                CConfig.Config.Server.ServerActive = (EOffOn)_newServerActive;
+            }
+            else
+            {
+                CConfig.Config.Server.ServerActive = (EOffOn)_newServerActive;
             }
 
             // Detect server encryption change
-            if (_SelectSlides.ContainsKey(_SelectSlideServerEncryption))
+            var _currentServerEncryption = (int)CConfig.Config.Server.ServerEncryption;
+            var _newServerEncryption = _SelectSlides[_SelectSlideServerEncryption].Selection;
+
+            if (_currentServerEncryption != _newServerEncryption)
             {
-                var _currentServerEncryption = (int)CConfig.Config.Server.ServerEncryption;
-                var _newServerEncryption = _SelectSlides[_SelectSlideServerEncryption].Selection;
+                _Texts[_TextWarningRestart].Visible = true;
+                _Statics[_StaticWarningRestart].Visible = true;
+                CConfig.Config.Server.ServerEncryption = (EOffOn)_newServerEncryption;
+            }
+            else
+            {
+                CConfig.Config.Server.ServerEncryption = (EOffOn)_newServerEncryption;
+            }
 
-                if (_currentServerEncryption != _newServerEncryption)
-                {
-                    if (_Texts.ContainsKey(_TextWarningRestart))
-                    {
-                        _Texts[_TextWarningRestart].Visible = true;
-                    }
-
-                    if (_Statics.ContainsKey(_StaticWarningRestart))
-                    {
-                        _Statics[_StaticWarningRestart].Visible = true;
-                    }
-
-                    CConfig.Config.Server.ServerEncryption = (EOffOn)_newServerEncryption;
-                }
-                else
-                {
-                    CConfig.Config.Server.ServerEncryption = (EOffOn)_newServerEncryption;
-                }
+            if (_SelectSlides.ContainsKey(_SelectSlideMainMenuQueue))
+            {
+                CConfig.Config.Server.ShowQueueInMainMenu = (EOffOn)_SelectSlides[_SelectSlideMainMenuQueue].Selection;
             }
 
             CConfig.SaveConfig();
@@ -232,6 +229,12 @@ namespace Vocaluxe.Screens
                 CSound.Close(_WarningStream);
                 _WarningStream = -1;
             }
+        }
+
+        protected override void _SaveOptions()
+        {
+            _SaveConfig();
+            _LeaveScreen();
         }
     }
 }

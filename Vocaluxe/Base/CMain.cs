@@ -121,6 +121,11 @@ namespace Vocaluxe.Base
             return CConfig.Config.Theme.DrawToneHelper;
         }
 
+        public EOffOn GetTileCaption()
+        {
+            return CConfig.Config.Game.TileCaption;
+        }
+
         public int GetCoverSize()
         {
             return CConfig.Config.Graphics.CoverSize;
@@ -462,6 +467,16 @@ namespace Vocaluxe.Base
         {
             CDraw.DrawRectReflection(color, rect, space, height);
         }
+
+        public void PushTransform(float scale, float centerX, float centerY, float offsetY, float alpha)
+        {
+            CDraw.PushTransform(scale, centerX, centerY, offsetY, alpha);
+        }
+
+        public void PopTransform()
+        {
+            CDraw.PopTransform();
+        }
     }
 
     class CBGraphics : IGraphics
@@ -608,6 +623,11 @@ namespace Vocaluxe.Base
         public void AddSong(int songId, EGameMode gameMode)
         {
             CGame.AddSong(songId, gameMode);
+        }
+
+        public void AddSong(int songId, EGameMode gameMode, EAudioMode audioMode)
+        {
+            CGame.AddSong(songId, gameMode, audioMode);
         }
 
         public void Reset()
@@ -949,6 +969,11 @@ namespace Vocaluxe.Base
         public bool IsPaused(int streamId)
         {
             return CSound.IsPaused(streamId);
+        }
+
+        public void SetLoop(int streamId, bool loop)
+        {
+            CSound.SetLoop(streamId, loop);
         }
     }
 
