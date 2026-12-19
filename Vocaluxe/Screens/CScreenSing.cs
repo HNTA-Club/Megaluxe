@@ -21,7 +21,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Timers;
-using System.Windows.Forms;
 using Vocaluxe.Base;
 using Vocaluxe.Base.Fonts;
 using Vocaluxe.Lib.Sound;
@@ -39,7 +38,7 @@ namespace Vocaluxe.Screens
         // Version number for theme files. Increment it, if you've changed something on the theme files!
         protected override int _ScreenVersion
         {
-            get { return 13; }
+            get { return 16; }
         }
 
         private struct STimeRect
@@ -57,6 +56,11 @@ namespace Vocaluxe.Screens
         private const string _TextMedleyCountdown = "TextMedleyCountdown";
         private const string _TextPauseSongName = "TextPauseSongName";
         private const string _TextPauseVocalsVolume = "TextPauseVocalsVolume";
+        private const string _TextPauseArtist = "TextPauseArtist";
+        private const string _TextPauseTimeCurrent = "TextPauseTimeCurrent";
+        private const string _TextPauseTimeRemaining = "TextPauseTimeRemaining";
+        private const string _TextPauseName = "TextPauseNameP";
+        private const string _TextPauseScore = "TextPauseScoreP";
         private string[,,] _TextScores;
         private string[,,] _TextNames;
         private List<string> _TextsPause;
@@ -74,6 +78,11 @@ namespace Vocaluxe.Screens
         private const string _StaticLyricHelper = "StaticLyricHelper";
         private const string _StaticLyricHelperDuet = "StaticLyricHelperDuet";
         private const string _StaticLyricHelperTop = "StaticLyricHelperTop";
+        private const string _StaticCountdownRing = "StaticCountdownRing";
+        private const string _StaticPauseCover = "StaticPauseCover";
+        private const string _StaticPauseTimeLineProgress = "StaticPauseTimeLineProgress";
+        private const string _StaticPauseVocalsIcon = "StaticPauseVocalsIcon";
+        private const string _StaticPauseAvatar = "StaticPauseAvatarP";
         private List<string> _StaticsPause;
 
         private string[,,] _StaticScores;
@@ -87,6 +96,14 @@ namespace Vocaluxe.Screens
         private const string _ButtonRestartRound = "ButtonRestartRound";
         private const string _ButtonRestartGame = "ButtonRestartGame";
         private const string _ButtonSkip = "ButtonSkip";
+
+        private static readonly string[] _PauseButtons = { _ButtonContinue, _ButtonSkip, _ButtonRestartRound, _ButtonRestartGame, _ButtonCancel };
+        private static readonly string[] _PauseIcons =
+            { "StaticPauseIconContinue", "StaticPauseIconSkip", "StaticPauseIconRestartRound", "StaticPauseIconRestartGame", "StaticPauseIconCancel" };
+        private SRectF[] _PauseButtonSlots;
+        private SRectF[] _PauseIconOffsets;
+        private float _PauseTimeLineW;
+        private float _PauseVocalsIconOffset;
 
         private const string _SelectSlidePauseVocalsVolume = "SelectSlidePauseVocalsVolume";
         private List<string> _SelectSlidesPause;
@@ -141,9 +158,23 @@ namespace Vocaluxe.Screens
         private Stopwatch _TimerDuetText1;
         private Stopwatch _TimerDuetText2;
         private Stopwatch _TimerStartCountdown;
+        private Stopwatch _TimerMedleyCountdown;
+        private float _MedleyCountdownStart;
+        private float _CountdownProgress = -1f;
+
+        private float[] _ScoreTextHeight;
+        private float[] _ScoreTextY;
+
+        private readonly Stopwatch _TimerPauseAnimation = new Stopwatch();
+        private readonly List<IMenuElement> _PauseAnimationBackgrounds = new List<IMenuElement>();
+        private readonly List<IMenuElement> _PauseAnimationElements = new List<IMenuElement>();
+        private bool _PauseAnimationOpening;
 
         private bool _StartDelayed;
         private const float _StartCountdownSeconds = 3f;
+        private const int _CountdownRingDots = 60;
+        private const float _BreakFadeTime = 2f;
+        private const float _BreakFadeDuration = _BreakFadeTime * 0.8f;
 
         private bool _Pause;
         private bool _Webcam;
@@ -180,7 +211,8 @@ namespace Vocaluxe.Screens
                 _StaticTimePointer,
                 _StaticLyricHelper,
                 _StaticLyricHelperDuet,
-                _StaticLyricHelperTop
+                _StaticLyricHelperTop,
+                _StaticCountdownRing
             };
             _BuildStaticStrings(ref statics);
             _ThemeStatics = statics.ToArray();
@@ -209,6 +241,10 @@ namespace Vocaluxe.Screens
             _TimerDuetText1 = new Stopwatch();
             _TimerDuetText2 = new Stopwatch();
             _TimerStartCountdown = new Stopwatch();
+            _TimerMedleyCountdown = new Stopwatch();
+
+            _ScoreTextHeight = new float[CSettings.MaxNumPlayer];
+            _ScoreTextY = new float[CSettings.MaxNumPlayer];
 
             _TimerShortInfoText = new System.Timers.Timer(5000);
             _TimerShortInfoText.AutoReset = false;
@@ -230,6 +266,24 @@ namespace Vocaluxe.Screens
             _TimerShortInfoText.Enabled = true;
         }
 
+        public override void ReloadTheme(string xmlPath)
+        {
+            if (string.IsNullOrEmpty(ThemePath))
+            {
+                return;
+            }
+
+            base.ReloadTheme(xmlPath);
+
+            // ReloadTheme removes all elements, including the per-screen copies created in Init, so create them again
+            _CreatePlayerStatics();
+            _CreatePlayerStrings();
+            _CreateProgressBars();
+            _CreateRatingPopups();
+            _StaticsExtra = null;
+            _TextsExtra = null;
+        }
+
         public override void LoadTheme(string xmlPath)
         {
             base.LoadTheme(xmlPath);
@@ -241,6 +295,19 @@ namespace Vocaluxe.Screens
             _SelectSlides[_SelectSlidePauseVocalsVolume].AddValues(new string[]
                 { "0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100" });
             _SelectSlides[_SelectSlidePauseVocalsVolume].Selection = CConfig.VocalsVolume / 5;
+            _Statics[_StaticCountdownRing].Visible = false;
+
+            _PauseButtonSlots = _PauseButtons.Select(b => _Buttons[b].Rect).OrderBy(r => r.Y).ThenBy(r => r.X).ToArray();
+            _PauseIconOffsets = new SRectF[_PauseButtons.Length];
+            for (var i = 0; i < _PauseButtons.Length; i++)
+            {
+                var button = _Buttons[_PauseButtons[i]].Rect;
+                var icon = _Statics[_PauseIcons[i]].Rect;
+                _PauseIconOffsets[i] = new SRectF(icon.X - button.X, icon.Y - button.Y, icon.W, icon.H, icon.Z);
+            }
+
+            _PauseTimeLineW = _Statics[_StaticPauseTimeLineProgress].W;
+            _PauseVocalsIconOffset = _Statics[_StaticPauseVocalsIcon].X - _Texts[_TextPauseVocalsVolume].Rect.X;
 
             //Automatically find statics and texts with pause prefix
             foreach (var s in _Statics.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("StaticPause")))
@@ -253,72 +320,10 @@ namespace Vocaluxe.Screens
                 _TextsPause.Add(t.GetThemeName());
             }
 
-            foreach (var t in _Texts.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("SelectSlidePause")))
+            foreach (var t in _SelectSlides.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("SelectSlidePause")))
             {
                 _SelectSlidesPause.Add(t.GetThemeName());
             }
-        }
-
-        public override void ReloadTheme(string xmlPath)
-        {
-            // Call base to reload theme XML
-            base.ReloadTheme(xmlPath);
-
-            // Rebuild all texts and statics as in Init()
-            var texts = new List<string> { _TextShortInfoTop, _TextSongName, _TextTime, _TextDuetName1, _TextDuetName2, _TextMedleyCountdown };
-            _BuildTextStrings(texts);
-            _ThemeTexts = texts.ToArray();
-
-            var statics = new List<string>
-                {
-                    _StaticShortInfoTop,
-                    _StaticSongText,
-                    _StaticLyrics,
-                    _StaticLyricsDuet,
-                    _StaticLyricsTop,
-                    _StaticTimeBar,
-                    _StaticTimeLine,
-                    _StaticTimeLineExpandedNormal,
-                    _StaticTimeLineExpandedHighlighted,
-                    _StaticTimePointer,
-                    _StaticLyricHelper,
-                    _StaticLyricHelperDuet,
-                    _StaticLyricHelperTop
-            };
-            _BuildStaticStrings(ref statics);
-            _ThemeStatics = statics.ToArray();
-
-            var progressbars = new List<string>();
-            _BuildProgressBarStrings(ref progressbars);
-            _ThemeProgressBars = progressbars.ToArray();
-
-            var ratingPopups = new List<string>();
-            _BuildRatingPopupStrings(ref ratingPopups);
-            _ThemeRatingPopups = ratingPopups.ToArray();
-
-            _CreatePlayerStatics();
-            _CreatePlayerStrings();
-            _CreateProgressBars();
-            _CreateRatingPopups();
-            _AssignPlayerElements();
-
-            _StaticsPause = new List<string>();
-            _TextsPause = new List<string>();
-            _SelectSlidesPause = new List<string>();
-
-            _SelectSlides[_SelectSlidePauseVocalsVolume].AddValues(new string[]
-                {"0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95", "100"});
-            _SelectSlides[_SelectSlidePauseVocalsVolume].Selection = CConfig.VocalsVolume / 5;
-
-            //Automatically find statics and texts with pause prefix
-            foreach (CStatic s in _Statics.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("StaticPause")))
-                _StaticsPause.Add(s.GetThemeName());
-
-            foreach (CText t in _Texts.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("TextPause")))
-                _TextsPause.Add(t.GetThemeName());
-
-            foreach (CText t in _Texts.Where(s => s.ThemeLoaded && s.GetThemeName().StartsWith("SelectSlidePause")))
-                _SelectSlidesPause.Add(t.GetThemeName());
         }
 
         public override bool HandleInput(SKeyEvent keyEvent)
@@ -333,7 +338,7 @@ namespace Vocaluxe.Screens
                         _TogglePause();
                         if (_Pause)
                         {
-                            _SelectElement(_Buttons[_ButtonCancel]);
+                            _SelectElement(_Buttons[_ButtonContinue]);
                         }
 
                         break;
@@ -375,16 +380,16 @@ namespace Vocaluxe.Screens
                         break;
 
                     case Keys.S:
-                        if (CGame.NumRounds > CGame.RoundNr)
+                        if (keyEvent.ModCtrl)
                         {
-                            if (keyEvent.ModCtrl)
+                            if (CGame.NumRounds > CGame.RoundNr)
                             {
                                 _NextSong();
                             }
-                        }
-                        else
-                        {
-                            _ShowInfoText(CBase.Language.Translate("TR_SCREENSING_NOMORESONGS"));
+                            else
+                            {
+                                _ShowInfoText(CBase.Language.Translate("TR_SCREENSING_NOMORESONGS"));
+                            }
                         }
 
                         break;
@@ -500,7 +505,7 @@ namespace Vocaluxe.Screens
 
                             CSound.SetPosition(_CurrentStream, newTime);
 
-                            if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS)
+                            if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS)
                             {
                                 CSound.SetPosition(_CurrentStreamVocals, newTime);
                             }
@@ -593,7 +598,11 @@ namespace Vocaluxe.Screens
             _TimeToFirstNoteDuet = 0f;
             _StartDelayed = false;
             _TimerStartCountdown.Reset();
+            _TimerMedleyCountdown.Reset();
+            _CountdownProgress = -1f;
+            _PrepareCountdownFont();
             _SetPause(false);
+            _TimerPauseAnimation.Reset();
 
             _TimeRects.Clear();
             try
@@ -618,6 +627,8 @@ namespace Vocaluxe.Screens
             {
                 _Statics[_PlayerStaticAvatar[p]].Aspect = EAspect.Crop;
                 _Texts[_PlayerTextScore[p]].Color = new SColorF(CBase.Themes.GetPlayerColor(p + 1), _Texts[_PlayerTextScore[p]].Color.A);
+                _ScoreTextHeight[p] = _Texts[_PlayerTextScore[p]].Font.Height;
+                _ScoreTextY[p] = _Texts[_PlayerTextScore[p]].Y;
             }
 
             _SetVisibility();
@@ -687,6 +698,7 @@ namespace Vocaluxe.Screens
             else if (_StartDelayed)
             {
                 _UpdateStartCountdown();
+                _UpdateRatingPopups();
                 return true;
             }
 
@@ -746,8 +758,7 @@ namespace Vocaluxe.Screens
 
             for (var p = 0; p < CGame.NumPlayers; p++)
             {
-                var fmtString = CGame.Players[p].Points < 10000 ? "0000" : "00000";
-                _Texts[_PlayerTextScore[p]].Text = CGame.Players[p].Points.ToString(fmtString);
+                _UpdateScoreText(p);
             }
 
             if (_CurrentVideo != null && !_FadeOut && CConfig.Config.Video.VideosInSongs == EOffOn.TR_CONFIG_ON)
@@ -877,22 +888,105 @@ namespace Vocaluxe.Screens
             var timeToFirstMedleyNote = CGame.GetTimeFromBeats(song.Medley.StartBeat, song.Bpm) + song.Gap;
             if (_CurrentTime < timeToFirstMedleyNote)
             {
-                var timeDiff = timeToFirstMedleyNote - _CurrentTime + 1;
-                var fullSeconds = (float)Math.Truncate(timeDiff);
-                var partSeconds = timeDiff - fullSeconds;
-                _Texts[_TextMedleyCountdown].Visible = true;
-                _Texts[_TextMedleyCountdown].Text = fullSeconds.ToString();
-                _Texts[_TextMedleyCountdown].Font.Height = Math.Max(CSettings.RenderH / 8f, partSeconds * CSettings.RenderH);
-
-                var textBounds = CFonts.GetTextBounds(_Texts[_TextMedleyCountdown]);
-                var x = CSettings.RenderW / 2 - textBounds.Width / 2;
-                var y = CSettings.RenderH / 2 - textBounds.Height / 2;
-                _Texts[_TextMedleyCountdown].X = x;
-                _Texts[_TextMedleyCountdown].Y = y;
+                _SetCountdown(_GetSmoothedMedleyCountdown(timeToFirstMedleyNote - _CurrentTime));
             }
             else
             {
-                _Texts[_TextMedleyCountdown].Visible = false;
+                _TimerMedleyCountdown.Reset();
+                _SetCountdown(0f);
+            }
+        }
+
+        private float _GetSmoothedMedleyCountdown(float remaining)
+        {
+            if (_Pause)
+            {
+                _TimerMedleyCountdown.Reset();
+                return remaining;
+            }
+
+            var predicted = _MedleyCountdownStart - _TimerMedleyCountdown.ElapsedMilliseconds / 1000f;
+            if (!_TimerMedleyCountdown.IsRunning || Math.Abs(predicted - remaining) > 0.1f)
+            {
+                _MedleyCountdownStart = remaining;
+                _TimerMedleyCountdown.Restart();
+                return remaining;
+            }
+
+            return predicted;
+        }
+
+        private float _GetCountdownHeight()
+        {
+            return Math.Min(_Statics[_StaticCountdownRing].Rect.W, _Statics[_StaticCountdownRing].Rect.H) * 0.62f;
+        }
+
+        private void _PrepareCountdownFont()
+        {
+            var text = _Texts[_TextMedleyCountdown];
+            text.Text = "0123456789";
+            text.Font.Height = _GetCountdownHeight() * 1.2f;
+            CFonts.GetTextBounds(text);
+            text.Text = string.Empty;
+            text.Visible = false;
+        }
+
+        private void _SetCountdown(float remaining)
+        {
+            var text = _Texts[_TextMedleyCountdown];
+            if (remaining <= 0f)
+            {
+                text.Visible = false;
+                _CountdownProgress = -1f;
+                return;
+            }
+
+            var fullSeconds = (float)Math.Ceiling(remaining);
+            var phase = fullSeconds - remaining;
+            var scale = 0.6f + 0.4f * CHelper.EaseOutBack(Math.Min(1f, phase / 0.35f));
+            var alpha = 1f;
+            if (phase > 0.75f)
+            {
+                var fade = (phase - 0.75f) / 0.25f;
+                alpha = 1f - fade;
+                scale += fade * 0.2f;
+            }
+
+            text.Visible = true;
+            text.Text = fullSeconds.ToString("0");
+            text.Font.Height = _GetCountdownHeight() * scale;
+            text.Alpha = alpha;
+
+            var ring = _Statics[_StaticCountdownRing].Rect;
+            var textBounds = CFonts.GetTextBounds(text);
+            text.X = ring.X + ring.W / 2f - textBounds.Width / 2f;
+            text.Y = ring.Y + ring.H / 2f - textBounds.Height / 2f;
+
+            _CountdownProgress = 1f - phase;
+        }
+
+        private void _DrawCountdownRing()
+        {
+            var ring = _Statics[_StaticCountdownRing];
+            if (!_Texts[_TextMedleyCountdown].Visible || _CountdownProgress <= 0f || ring.Texture == null)
+            {
+                return;
+            }
+
+            var rect = ring.Rect;
+            var radius = Math.Min(rect.W, rect.H) / 2f;
+            var dotSize = radius * 0.05f;
+            var centerX = rect.X + rect.W / 2f;
+            var centerY = rect.Y + rect.H / 2f;
+            var dots = _CountdownRingDots * _CountdownProgress;
+
+            for (var i = 0; i < _CountdownRingDots && i < dots; i++)
+            {
+                var angle = (i + 0.5f) / _CountdownRingDots * 2f * (float)Math.PI;
+                var x = centerX + radius * (float)Math.Sin(angle) - dotSize / 2f;
+                var y = centerY - radius * (float)Math.Cos(angle) - dotSize / 2f;
+                var color = new SColorF(ring.Color.R, ring.Color.G, ring.Color.B, ring.Color.A * Math.Min(1f, dots - i));
+                CDraw.DrawTexture(ring.Texture, new SRectF(x, y, dotSize, dotSize, rect.Z), color);
             }
         }
 
@@ -908,22 +1002,11 @@ namespace Vocaluxe.Screens
 
             if (remaining > 0f)
             {
-                var fullSeconds = (float)Math.Ceiling(remaining);
-                var partSeconds = remaining - (float)Math.Floor(remaining);
-
-                _Texts[_TextMedleyCountdown].Visible = true;
-                _Texts[_TextMedleyCountdown].Text = fullSeconds.ToString("0");
-                _Texts[_TextMedleyCountdown].Font.Height = Math.Max(CSettings.RenderH / 8f, partSeconds * CSettings.RenderH);
-
-                var textBounds = CFonts.GetTextBounds(_Texts[_TextMedleyCountdown]);
-                var x = CSettings.RenderW / 2f - textBounds.Width / 2f;
-                var y = CSettings.RenderH / 2f - textBounds.Height / 2f;
-                _Texts[_TextMedleyCountdown].X = x;
-                _Texts[_TextMedleyCountdown].Y = y;
+                _SetCountdown(remaining);
             }
             else
             {
-                _Texts[_TextMedleyCountdown].Visible = false;
+                _SetCountdown(0f);
                 _Texts[_TextMedleyCountdown].Text = string.Empty;
                 _TimerStartCountdown.Reset();
 
@@ -967,7 +1050,7 @@ namespace Vocaluxe.Screens
             }
         }
 
-        private void _UpdateDuetNames(CText textName, Stopwatch timer)
+        private void _UpdateDuetNames(CText textName, Stopwatch timer, CLyric lyric)
         {
             if (timer.IsRunning)
             {
@@ -995,7 +1078,7 @@ namespace Vocaluxe.Screens
                     timer.Stop();
                 }
             }
-            else if (!timer.IsRunning && timer.ElapsedMilliseconds == 0 && _Lyrics[_LyricMainTop].Alpha > 0 && CGame.GetSong().IsDuet)
+            else if (!timer.IsRunning && timer.ElapsedMilliseconds == 0 && lyric.Alpha > 0 && CGame.GetSong().IsDuet)
             {
                 timer.Start();
             }
@@ -1013,42 +1096,9 @@ namespace Vocaluxe.Screens
             }
 
             //Timer for first duet-part
-            _UpdateDuetNames(_Texts[_TextDuetName1], _TimerDuetText1);
+            _UpdateDuetNames(_Texts[_TextDuetName1], _TimerDuetText1, _Lyrics[_LyricMainTop]);
             //Timer for second duet-part
-            if (_TimerDuetText2.IsRunning)
-            {
-                var t = _TimerDuetText2.ElapsedMilliseconds / 1000f;
-                if (t < 10f)
-                {
-                    _Texts[_TextDuetName2].Visible = true;
-
-                    if (t < 3f)
-                    {
-                        _Texts[_TextDuetName2].Color.A = (3f - (3f - t)) / 3f;
-                    }
-                    else if (t < 7f)
-                    {
-                        _Texts[_TextDuetName2].Color.A = 1f;
-                    }
-                    else
-                    {
-                        _Texts[_TextDuetName2].Color.A = (3f - (t - 7f)) / 3f;
-                    }
-                }
-                else
-                {
-                    _Texts[_TextDuetName2].Visible = false;
-                    _TimerDuetText2.Stop();
-                }
-            }
-            else if (!_TimerDuetText2.IsRunning && _TimerDuetText2.ElapsedMilliseconds == 0 && _Lyrics[_LyricMainDuet].Alpha > 0 && CGame.GetSong().IsDuet)
-            {
-                _TimerDuetText2.Start();
-            }
-            else
-            {
-                _Texts[_TextDuetName2].Visible = false;
-            }
+            _UpdateDuetNames(_Texts[_TextDuetName2], _TimerDuetText2, _Lyrics[_LyricMainDuet]);
         }
 
         private void _UpdateTimeLine()
@@ -1138,24 +1188,57 @@ namespace Vocaluxe.Screens
             }
         }
 
+        private void _UpdateScoreText(int player)
+        {
+            var fmtString = CGame.Players[player].Points < 10000 ? "0000" : "00000";
+            var text = _Texts[_PlayerTextScore[player]];
+            text.Text = CGame.Players[player].Points.ToString(fmtString);
+
+            var scale = 1f;
+            var timeSinceLastLine = _CurrentTime - CGame.Players[player].TimeLastLineChange;
+            if (timeSinceLastLine >= 0f && timeSinceLastLine < 0.5f)
+            {
+                scale = 1f + 0.05f * (float)Math.Sin(Math.PI * timeSinceLastLine / 0.5f);
+            }
+
+            text.Font.Height = _ScoreTextHeight[player] * scale;
+            text.Y = _ScoreTextY[player] - _ScoreTextHeight[player] * (scale - 1f) / 2f;
+        }
+
         private void _UpdateRatingPopups()
         {
             for (var i = 0; i < CGame.NumPlayers; i++)
             {
-                var fadeOutTime = 1f;
-                var showTime = 0.5f;
+                var fadeInTime = 0.25f;
+                var fadeOutTime = 0.5f;
+                var showTime = 0.9f;
+                var popup = _RatingPopups[_PlayerRatingPopup[i]];
                 var timeSinceLastLine = Math.Abs(_CurrentTime - CGame.Players[i].TimeLastLineChange);
-                if (timeSinceLastLine < showTime)
+                if (timeSinceLastLine < fadeInTime)
                 {
-                    _RatingPopups[_PlayerRatingPopup[i]].Alpha = 1;
+                    var progress = timeSinceLastLine / fadeInTime;
+                    popup.Alpha = Math.Min(1f, timeSinceLastLine / 0.12f);
+                    popup.Scale = 0.6f + 0.4f * CHelper.EaseOutBack(progress);
+                    popup.OffsetY = (1f - CHelper.EaseOutCubic(progress)) * popup.Rect.H * 0.5f;
+                }
+                else if (timeSinceLastLine < showTime)
+                {
+                    popup.Alpha = 1;
+                    popup.Scale = 1;
+                    popup.OffsetY = 0;
                 }
                 else if (timeSinceLastLine < showTime + fadeOutTime)
                 {
-                    _RatingPopups[_PlayerRatingPopup[i]].Alpha = 1 - (timeSinceLastLine - showTime) / fadeOutTime;
+                    var progress = (timeSinceLastLine - showTime) / fadeOutTime;
+                    popup.Alpha = 1 - progress;
+                    popup.Scale = 1;
+                    popup.OffsetY = -CHelper.EaseOutCubic(progress) * popup.Rect.H * 0.5f;
                 }
                 else
                 {
-                    _RatingPopups[_PlayerRatingPopup[i]].Alpha = 0;
+                    popup.Alpha = 0;
+                    popup.Scale = 1;
+                    popup.OffsetY = 0;
                 }
 
                 switch (CGame.Players[i].RatingLastLine)
@@ -1231,7 +1314,30 @@ namespace Vocaluxe.Screens
                 }
             }
 
+            if (_Pause)
+            {
+                _UpdatePauseIconColors();
+            }
+
+            var pauseAnimation = _GetPauseAnimation(out var pauseAlpha, out var pauseScale);
+            if (pauseAnimation)
+            {
+                _SetPauseAnimationVisibility(false);
+            }
+
             base.Draw();
+
+            if (pauseAnimation)
+            {
+                _SetPauseAnimationVisibility(true);
+                CDraw.PushTransform(1f, 0f, 0f, 0f, pauseAlpha);
+                _PauseAnimationBackgrounds.ForEach(element => element.Draw());
+                CDraw.PushTransform(pauseScale, CSettings.RenderW / 2f, CSettings.RenderH / 2f, 0f, 1f);
+                _PauseAnimationElements.ForEach(element => element.Draw());
+                CDraw.PopTransform();
+                CDraw.PopTransform();
+                _SetPauseAnimationVisibility(_PauseAnimationOpening);
+            }
 
             switch (CConfig.Config.Theme.TimerLook)
             {
@@ -1248,6 +1354,7 @@ namespace Vocaluxe.Screens
             }
 
             _DrawLyricHelper();
+            _DrawCountdownRing();
         }
 
         private void _DrawLyricHelper()
@@ -1371,18 +1478,32 @@ namespace Vocaluxe.Screens
 
                 _Texts[_TextMedleyCountdown].Text = string.Empty;
                 _Texts[_TextMedleyCountdown].Visible = true;
+                _SetPlayerInfoAlpha(0f);
                 return;
             }
 
             _StartSongNow();
         }
 
+        private void _SetPlayerInfoAlpha(float alpha)
+        {
+            for (var p = 0; p < CGame.NumPlayers; p++)
+            {
+                _Statics[_PlayerStaticAvatar[p]].Alpha = alpha;
+                _Statics[_PlayerStaticScore[p]].Alpha = alpha;
+                _Texts[_PlayerTextName[p]].Alpha = alpha;
+                _Texts[_PlayerTextScore[p]].Alpha = alpha;
+                _ProgressBars[_PlayerProgressBarRating[p]].Alpha = alpha;
+            }
+        }
+
         private void _StartSongNow()
         {
+            _SetPlayerInfoAlpha(1f);
             _PrepareTimeLine();
             CSound.Play(_CurrentStream);
 
-            if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS)
+            if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS)
             {
                 CSound.Play(_CurrentStreamVocals);
             }
@@ -1432,7 +1553,7 @@ namespace Vocaluxe.Screens
         {
             _CloseSong();
 
-            CGame.ResetPlayer();
+            _ResetPlayerKeepVoices();
             _LoadCurrentSong();
 
             _StartSong();
@@ -1446,8 +1567,9 @@ namespace Vocaluxe.Screens
             _CloseSong();
 
             CGame.Reset();
-            CGame.ResetPlayer();
+            _ResetPlayerKeepVoices();
             CGame.NextRound();
+            _SetVisibility();
 
             _LoadCurrentSong();
 
@@ -1462,20 +1584,10 @@ namespace Vocaluxe.Screens
             _CloseSong();
 
             CGame.NextRound();
-            var voiceAssignments = new int[CGame.NumPlayers];
+            _SetVisibility();
             if (CGame.GetSong() != null && CGame.GetSong().IsDuet)
             {
-                //Save duet-assignment before resetting
-                for (var i = 0; i < voiceAssignments.Length; i++)
-                {
-                    voiceAssignments[i] = CGame.Players[i].VoiceNr;
-                }
-
-                CGame.ResetPlayer();
-                for (var i = 0; i < voiceAssignments.Length; i++)
-                {
-                    CGame.Players[i].VoiceNr = voiceAssignments[i];
-                }
+                _ResetPlayerKeepVoices();
             }
             else
             {
@@ -1488,13 +1600,176 @@ namespace Vocaluxe.Screens
             _StartSong();
         }
 
+        private static void _ResetPlayerKeepVoices()
+        {
+            var voiceAssignments = new int[CGame.NumPlayers];
+            for (var i = 0; i < voiceAssignments.Length; i++)
+            {
+                voiceAssignments[i] = CGame.Players[i].VoiceNr;
+            }
+
+            CGame.ResetPlayer();
+            for (var i = 0; i < voiceAssignments.Length; i++)
+            {
+                CGame.Players[i].VoiceNr = voiceAssignments[i];
+            }
+        }
+
         private void _TogglePause()
         {
             _SetPause(!_Pause);
         }
 
+        private bool _GetPauseAnimation(out float alpha, out float scale)
+        {
+            alpha = 1f;
+            scale = 1f;
+            if (!_TimerPauseAnimation.IsRunning || CSettings.ProgramState == EProgramState.EditTheme)
+            {
+                return false;
+            }
+
+            var duration = _PauseAnimationOpening ? 250f : 200f;
+            var progress = _TimerPauseAnimation.ElapsedMilliseconds / duration;
+            if (progress >= 1f)
+            {
+                _TimerPauseAnimation.Stop();
+                return false;
+            }
+
+            if (_PauseAnimationOpening)
+            {
+                alpha = Math.Min(1f, progress / 0.6f);
+                scale = 0.85f + 0.15f * CHelper.EaseOutBack(progress);
+            }
+            else
+            {
+                alpha = 1f - progress;
+                scale = 1f - 0.08f * progress;
+            }
+
+            return true;
+        }
+
+        private void _SetPauseAnimationVisibility(bool visible)
+        {
+            foreach (var element in _PauseAnimationBackgrounds.Concat(_PauseAnimationElements))
+            {
+                element.Visible = visible;
+            }
+        }
+
+        private void _StorePauseAnimationElements()
+        {
+            _PauseAnimationBackgrounds.Clear();
+            _PauseAnimationElements.Clear();
+
+            _PauseAnimationBackgrounds.AddRange(_StaticsPause.Select(s => (IMenuElement)_Statics[s]).Where(s => s.Visible && _IsFullScreen(s)));
+
+            var elements = new List<IMenuElement>
+            {
+                _Buttons[_ButtonCancel],
+                _Buttons[_ButtonContinue],
+                _Buttons[_ButtonSkip],
+                _Buttons[_ButtonRestartGame],
+                _Buttons[_ButtonRestartRound],
+                _SelectSlides[_SelectSlidePauseVocalsVolume]
+            };
+            elements.AddRange(_StaticsPause.Select(s => (IMenuElement)_Statics[s]).Where(s => !_IsFullScreen(s)));
+            elements.AddRange(_SelectSlidesPause.Select(s => (IMenuElement)_SelectSlides[s]));
+            elements.AddRange(_TextsPause.Select(s => (IMenuElement)_Texts[s]));
+            _PauseAnimationElements.AddRange(elements.Distinct().Where(e => e.Visible).OrderByDescending(e => e.Rect.Z));
+        }
+
+        private static bool _IsFullScreen(IMenuElement element)
+        {
+            return element.Rect.W >= CSettings.RenderW && element.Rect.H >= CSettings.RenderH;
+        }
+
+        private void _ArrangePauseButtons()
+        {
+            var slot = 0;
+            for (var i = 0; i < _PauseButtons.Length; i++)
+            {
+                var button = _Buttons[_PauseButtons[i]];
+                var icon = _Statics[_PauseIcons[i]];
+                icon.Visible = button.Visible;
+                if (!button.Visible)
+                {
+                    continue;
+                }
+
+                var rect = _PauseButtonSlots[slot++];
+                button.X = rect.X;
+                button.Y = rect.Y;
+                icon.X = rect.X + _PauseIconOffsets[i].X;
+                icon.Y = rect.Y + _PauseIconOffsets[i].Y;
+            }
+        }
+
+        private void _UpdatePauseIconColors()
+        {
+            for (var i = 0; i < _PauseButtons.Length; i++)
+            {
+                var text = _Buttons[_PauseButtons[i]].Text;
+                _Statics[_PauseIcons[i]].Color = text.Selected ? text.SelColor : text.Color;
+            }
+        }
+
+        private void _UpdatePauseInfo()
+        {
+            var song = CGame.GetSong();
+            if (song != null)
+            {
+                var endTime = Math.Abs(song.End) > 0.001 ? song.End : CSound.GetLength(_CurrentStream);
+                var length = endTime - song.Start;
+                var currentTime = Math.Max(0f, _CurrentTime - song.Start);
+
+                _Texts[_TextPauseTimeCurrent].Text = _FormatPauseTime(currentTime);
+                _Texts[_TextPauseTimeRemaining].Text = "-" + _FormatPauseTime(Math.Max(0f, endTime - _CurrentTime));
+                _Statics[_StaticPauseTimeLineProgress].W = length > 0f ? _PauseTimeLineW * Math.Min(1f, currentTime / length) : 0f;
+            }
+
+            for (var i = 0; i < CSettings.MaxNumPlayer; i++)
+            {
+                var avatar = _Statics[_StaticPauseAvatar + (i + 1)];
+                var name = _Texts[_TextPauseName + (i + 1)];
+                var score = _Texts[_TextPauseScore + (i + 1)];
+                var visible = i < CGame.NumPlayers && CProfiles.IsProfileIdValid(CGame.Players[i].ProfileId);
+
+                avatar.Visible = visible;
+                name.Visible = visible;
+                score.Visible = visible;
+                if (!visible)
+                {
+                    continue;
+                }
+
+                avatar.Texture = CProfiles.GetAvatarTextureFromProfile(CGame.Players[i].ProfileId) ?? CBase.Themes.GetSkinTexture("NoAvatar", PartyModeId);
+                avatar.Aspect = EAspect.Crop;
+                name.Text = CProfiles.GetPlayerName(CGame.Players[i].ProfileId);
+                score.Text = CGame.Players[i].Points.ToString(CGame.Players[i].Points < 10000 ? "0000" : "00000");
+                score.Color = new SColorF(CBase.Themes.GetPlayerColor(i + 1), score.Color.A);
+            }
+        }
+
+        private static string _FormatPauseTime(float time)
+        {
+            var min = (int)Math.Floor(time / 60f);
+            var sec = (int)(time - min * 60f);
+            return min.ToString("00") + ":" + sec.ToString("00");
+        }
+
         private void _SetPause(bool paused)
         {
+            var pauseChanged = paused != _Pause;
+            if (pauseChanged && !paused)
+            {
+                _StorePauseAnimationElements();
+                _PauseAnimationOpening = false;
+                _TimerPauseAnimation.Restart();
+            }
+
             _Pause = paused;
 
             foreach (var s in _StaticsPause)
@@ -1518,8 +1793,23 @@ namespace Vocaluxe.Screens
             _Buttons[_ButtonRestartGame].Visible = _Pause;
             _Buttons[_ButtonRestartRound].Visible = _Pause && CGame.NumRounds > 1;
 
-            _SelectSlides[_SelectSlidePauseVocalsVolume].Visible = _Pause && CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS;
-            _Texts[_TextPauseVocalsVolume].Visible = _Pause && CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS;
+            _SelectSlides[_SelectSlidePauseVocalsVolume].Visible = _Pause && CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS;
+            _Texts[_TextPauseVocalsVolume].Visible = _Pause && CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS;
+            _Statics[_StaticPauseVocalsIcon].Visible = _Pause && CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS;
+
+            if (_Pause)
+            {
+                _ArrangePauseButtons();
+                _UpdatePauseInfo();
+                _Statics[_StaticPauseVocalsIcon].X = _Texts[_TextPauseVocalsVolume].Rect.X + _PauseVocalsIconOffset;
+            }
+
+            if (pauseChanged && paused)
+            {
+                _StorePauseAnimationElements();
+                _PauseAnimationOpening = true;
+                _TimerPauseAnimation.Restart();
+            }
 
             if (_StartDelayed)
             {
@@ -1553,7 +1843,7 @@ namespace Vocaluxe.Screens
 
             _Texts[_TextSongName].Visible = !_Pause;
 
-            if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS)
+            if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS)
             {
                 if (_Pause)
                 {
@@ -1568,8 +1858,13 @@ namespace Vocaluxe.Screens
                     CConfig.VocalsVolume = _SelectSlides[_SelectSlidePauseVocalsVolume].Selection * 5;
                     CConfig.SaveConfig();
                     CSound.SetStreamVolume(_CurrentStreamVocals, CConfig.VocalsVolume);
-                    CSound.SetPosition(_CurrentStream, _PausePosition);
-                    CSound.SetPosition(_CurrentStreamVocals, _PausePosition);
+                    if (_PausePosition >= 0f)
+                    {
+                        CSound.SetPosition(_CurrentStream, _PausePosition);
+                        CSound.SetPosition(_CurrentStreamVocals, _PausePosition);
+                        _PausePosition = -1f;
+                    }
+
                     // Start both streams simultaneously
                     CSound.Play(_CurrentStream);
                     CSound.Play(_CurrentStreamVocals);
@@ -1617,13 +1912,16 @@ namespace Vocaluxe.Screens
             }
 
             _Texts[_TextSongName].Text = songname;
-            _Texts[_TextPauseSongName].Text = songname;
+            _Texts[_TextPauseSongName].Text = rounds > 1 ? song.Title + " (" + CGame.RoundNr + "/" + rounds + ")" : song.Title;
+            _Texts[_TextPauseArtist].Text = song.Artist;
+            _Statics[_StaticPauseCover].Texture = song.CoverTextureSmall;
+            _Statics[_StaticPauseCover].Aspect = EAspect.Crop;
 
-            if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_INSTRUMENTAL || CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_KARAOKE)
+            if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_INSTRUMENTAL || CGame.AudioMode == EAudioMode.TR_AUDIOMODE_KARAOKE)
             {
                 _CurrentStream = CSound.Load(song.GetInstrumental(), false, true, EAudioEffect.None);
             }
-            else if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_VOCALS)
+            else if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_VOCALS)
             {
                 _CurrentStream = CSound.Load(song.GetInstrumental(), false, true, EAudioEffect.None);
                 _CurrentStreamVocals = CSound.Load(song.GetVocals(), false, true, EAudioEffect.None);
@@ -1655,6 +1953,7 @@ namespace Vocaluxe.Screens
             _VideoAspect = song.VideoAspect;
             if (!string.IsNullOrEmpty(song.Video))
             {
+                CLog.Information("Loading video {File}", CLog.Params(Path.Combine(song.Folder, song.Video)));
                 _CurrentVideo = CVideo.Load(Path.Combine(song.Folder, song.Video));
                 CVideo.Skip(_CurrentVideo, song.Start, song.VideoGap);
             }
@@ -1687,7 +1986,7 @@ namespace Vocaluxe.Screens
                 {
                     for (var i = 0; i < CGame.NumPlayers; i++)
                     {
-                        CGame.Players[i].VoiceNr = (i + 1) % 2;
+                        CGame.Players[i].VoiceNr = i % 2;
                     }
                 }
                 else
@@ -1698,6 +1997,8 @@ namespace Vocaluxe.Screens
                     }
                 }
             }
+
+            _UpdateVoiceColors(song);
 
             //Attention: This needs to be done after player-assignment!
             _SingNotes[_SingBars].Init(CGame.NumPlayers, CConfig.Config.Graphics.NumScreens);
@@ -1765,6 +2066,7 @@ namespace Vocaluxe.Screens
                 _CurrentStreamVocals = -1;
             }
 
+            _PausePosition = -1f;
             CRecord.Stop();
             if (_CurrentVideo != null)
             {
@@ -1911,7 +2213,7 @@ namespace Vocaluxe.Screens
 
             for (var player = 0; player < CGame.NumPlayers; player++)
             {
-                if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_KARAOKE)
+                if (CGame.AudioMode == EAudioMode.TR_AUDIOMODE_KARAOKE)
                 {
                     _Texts[_PlayerTextScore[player]].Visible = false;
                     _Statics[_PlayerStaticScore[player]].Visible = false;
@@ -1928,10 +2230,11 @@ namespace Vocaluxe.Screens
                     _SingNotes[_SingBars].Visible = true;
                 }
 
-                _Texts[_PlayerTextName[player]].Visible = CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_BOTH ||
-                                                          CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_NAME;
-                _Statics[_PlayerStaticAvatar[player]].Visible = CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_BOTH ||
-                                                                CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_AVATAR;
+                var validProfile = CProfiles.IsProfileIdValid(CGame.Players[player].ProfileId);
+                _Texts[_PlayerTextName[player]].Visible = validProfile && (CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_BOTH ||
+                                                                           CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_NAME);
+                _Statics[_PlayerStaticAvatar[player]].Visible = validProfile && (CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_BOTH ||
+                                                                                 CConfig.Config.Theme.PlayerInfo == EPlayerInfo.TR_CONFIG_PLAYERINFO_AVATAR);
             }
 
             _Lyrics[_LyricMain].Alpha = 0f;
@@ -2014,7 +2317,7 @@ namespace Vocaluxe.Screens
                                CGame.GetTimeFromBeats(lines[currentLine].LastNoteBeat, song.Bpm);
 
                     // fade only if there is enough time for fading
-                    if (diff > 3.3f * dt)
+                    if (diff > 3.3f * _BreakFadeTime)
                     {
                         // time elapsed since last line
                         var last = currentTime - CGame.GetTimeFromBeats(lines[currentLine].LastNoteBeat, song.Bpm);
@@ -2025,14 +2328,14 @@ namespace Vocaluxe.Screens
                         if (last < next)
                         {
                             // fade out
-                            alpha[i * 2] = 1f - last / rt;
+                            alpha[i * 2] = 1f - last / _BreakFadeDuration;
                         }
                         else
                         {
                             // fade in if it is time for
-                            if (next > dt)
+                            if (next > _BreakFadeTime)
                             {
-                                alpha[i * 2] = 1f - (next - dt) / rt;
+                                alpha[i * 2] = 1f - (next - _BreakFadeTime) / _BreakFadeDuration;
                             }
                         }
                     }
@@ -2065,6 +2368,8 @@ namespace Vocaluxe.Screens
                 {
                     alpha[i * 2 + 1] = 0f;
                 }
+
+                alpha[i * 2 + 1] = Math.Min(alpha[i * 2 + 1], alpha[i * 2]);
             }
 
             return alpha;
@@ -2385,6 +2690,40 @@ namespace Vocaluxe.Screens
         }
         #endregion
 
+        private void _UpdateVoiceColors(CSong song)
+        {
+            _SetVoiceColor(song, 0, new[] { _LyricMain, _LyricMainTop }, new[] { _StaticLyricHelper, _StaticLyricHelperTop });
+            _SetVoiceColor(song, 1, new[] { _LyricMainDuet }, new[] { _StaticLyricHelperDuet });
+        }
+
+        private void _SetVoiceColor(CSong song, int voiceNr, string[] lyrics, string[] lyricHelpers)
+        {
+            var player = -1;
+            if (song.IsDuet)
+            {
+                for (var p = 0; p < CGame.NumPlayers; p++)
+                {
+                    if (CGame.Players[p].VoiceNr == voiceNr)
+                    {
+                        player = p;
+                        break;
+                    }
+                }
+            }
+
+            foreach (var name in lyrics)
+            {
+                ((SThemeLyrics)_Lyrics[name].GetTheme()).ProcessedColor.Get(PartyModeId, out var color);
+                _Lyrics[name].ProcessedColor = player < 0 ? color : new SColorF(CBase.Themes.GetPlayerColor(player + 1), color.A);
+            }
+
+            foreach (var name in lyricHelpers)
+            {
+                ((SThemeStatic)_Statics[name].GetTheme()).Color.Get(PartyModeId, out var color);
+                _Statics[name].Color = player < 0 ? color : new SColorF(CBase.Themes.GetPlayerColor(player + 1), color.A);
+            }
+        }
+
         private int _FindCurrentLine(CVoice voice, CSongLine[] lines, CSong song)
         {
             var currentTime = _CurrentTime - song.Gap;
@@ -2405,6 +2744,11 @@ namespace Vocaluxe.Screens
                     var lastNoteTime = CGame.GetTimeFromBeats(lines[j - 1].LastNoteBeat, song.Bpm);
                     //No line break if last line is not fully evaluated (with 50% tolerance -> tested so notes are drawn)
                     if (lastNoteTime + CConfig.Config.Record.MicDelay / 1000f * 1.5f >= currentTime)
+                    {
+                        return j - 1;
+                    }
+
+                    if (firstNoteTime - lastNoteTime > 3.3f * _BreakFadeTime && lastNoteTime + _BreakFadeDuration > currentTime)
                     {
                         return j - 1;
                     }
@@ -2480,7 +2824,8 @@ namespace Vocaluxe.Screens
             {
                 if (CProfiles.IsProfileIdValid(CGame.Players[i].ProfileId))
                 {
-                    _Statics[_PlayerStaticAvatar[i]].Texture = CProfiles.GetAvatarTextureFromProfile(CGame.Players[i].ProfileId);
+                    _Statics[_PlayerStaticAvatar[i]].Texture = CProfiles.GetAvatarTextureFromProfile(CGame.Players[i].ProfileId) ??
+                                                                CBase.Themes.GetSkinTexture("NoAvatar", PartyModeId);
                 }
                 else
                 {

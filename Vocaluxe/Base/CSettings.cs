@@ -20,7 +20,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Windows.Forms;
 using VocaluxeLib;
 using VocaluxeLib.Log;
 
@@ -48,6 +47,10 @@ namespace Vocaluxe.Base
 
 #if ARCH_X64
         private const String _Arch = "x64";
+#endif
+
+#if ARCH_ARM64
+        private const String _Arch = "arm64";
 #endif
 
         //TODO: This should not be here as it can change
@@ -78,7 +81,7 @@ namespace Vocaluxe.Base
         }
 
         public const int DatabaseHighscoreVersion = 3;
-        public const int DatabaseCoverVersion = 1;
+        public const int DatabaseCoverVersion = 2;
         public const int DatabaseCreditsRessourcesVersion = 1;
 
         public const int MaxNumScreens = 6;
@@ -96,7 +99,13 @@ namespace Vocaluxe.Base
 #if INSTALLER
         public static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Vocaluxe");
 #elif LINUX
-        public static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vocaluxe");
+        // ~/.config/Vocaluxe. Without SpecialFolderOption.DoNotVerify, GetFolderPath returns "" if ~/.config does not exist,
+        // and the data folder becomes relative to the working directory. Program._Run creates the folder.
+        public static readonly string DataFolder =
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Vocaluxe");
+#elif MAC
+        // the app bundle is not writable: ~/Library/Application Support/Vocaluxe
+        public static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "Vocaluxe");
 #else
         public static readonly string DataFolder = ProgramFolder;
 #endif
@@ -125,6 +134,7 @@ namespace Vocaluxe.Base
         public const string FileNameSoundHighscore = "Highscore.mp3";
         public const string FileNameSoundProgressBar = "ProgressBar.mp3";
         public const string FileNameSoundWarning = "Warning.mp3";
+        public const string FileNameMusicCredits = "CreditsMusic.mp3";
 
         public const string FolderNameSongs = "Songs";
         public const string FolderNameProfiles = "Profiles";
@@ -134,7 +144,7 @@ namespace Vocaluxe.Base
         public const string FolderNameThemes = "Themes";
         public const string FolderNameThemeFonts = "Fonts";
         public const string FolderNameScreens = "Screens";
-        public const string FolderNamePhotos = "Photos";
+        public const string FolderNameWebsite = "Website";
         public const string FolderNameSounds = "Sounds";
         public const string FolderNameLanguages = "Languages";
         public const string FolderNameScreenshots = "Screenshots";
@@ -145,6 +155,7 @@ namespace Vocaluxe.Base
         public const string FolderNamePartyModeCode = "Code";
         public const string FolderNamePartyModeLanguages = "Languages";
         public const string FolderNamePartyModeFonts = "Fonts";
+        public const string FolderNamePartyModeCache = "PartyModeCache";
 
         public const string LinkAndroidApp = "https://build.phonegap.com/apps/639714/download/android/?qr_key=uY98ymvTr6K144RyTdhs";
         public const string LinkSymbianApp = "https://build.phonegap.com/apps/639714/download/symbian/?qr_key=uY98ymvTr6K144RyTdhs";
@@ -202,12 +213,12 @@ namespace Vocaluxe.Base
 
         public static string Version
         {
-            get { return Application.ProductVersion.Split('-').First(); }
+            get { return FullVersion.Split('-').First(); }
         }
 
         public static string FullVersion
         {
-            get { return Application.ProductVersion; }
+            get { return Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion; }
         }
 
         public static string GetFullVersionText()

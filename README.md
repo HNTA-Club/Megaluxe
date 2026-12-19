@@ -1,6 +1,6 @@
 ![Vocaluxe Logo](https://raw.githubusercontent.com/Vocaluxe/Vocaluxe/develop/Output/Graphics/Logo.png)
 
-[![Build status](https://ci.appveyor.com/api/projects/status/y9ylgebv14i7usxx/branch/develop?svg=true)](https://ci.appveyor.com/project/VocaluxeBuildBot/vocaluxe/branch/develop)
+[![CI](https://github.com/Vocaluxe/Vocaluxe/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/Vocaluxe/Vocaluxe/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![Nightly build](https://img.shields.io/badge/nightly%20build-latest-blue.svg)](https://vocaluxe.org/#download)
 [![Latest stable release](https://img.shields.io/github/release/vocaluxe/Vocaluxe.svg?label=stable%20release)](https://vocaluxe.org/#download)
 [![Known bugs](https://img.shields.io/github/issues-raw/vocaluxe/vocaluxe/bug.svg?label=known%20bugs)](https://github.com/Vocaluxe/Vocaluxe/labels/bug)
@@ -22,11 +22,21 @@ Supported Operating Systems / Requirements:
 - Windows 7, Windows 8, Windows 8.1, Windows 10 and Windows 11 with .NET 4.0
 - *Linux* (no official support)
 - 1 GHz CPU, 512 MB RAM, Graphics card with OpenGL 2.1 or DirectX 9.0 support
-- Visual C++ Redistributable Package 2010 (Nightly builds additionally require VC++ 2015–2022)
+- Visual C++ Redistributable Package 2010
+
+  Nightly Builds:
+  - Windows 10 (version 20H2 or later) and Windows 11 with the .NET 10 Runtime and the ASP.NET Core 10 Runtime
+    The installer installs both runtimes automatically, the portable version (ZIP) already contains them
+    (folder "dotnet"), so nothing has to be installed for it.
+  - Graphics card with OpenGL 3.3 or Direct3D 11 (feature level 10.0) support
+  - macOS 14 (Sonoma) or later on a Mac with Apple Silicon (M1 or newer). The app is not signed by Apple and must be allowed
+    by the user before the first start.
+  - Linux (x64) as Flatpak. Flatpak must be installed, the Flatpak contains everything else. Webcams are not supported
+    on Linux yet.
 
 
 ## 2. Download
-You can download precompiled Windows binaries at here:
+You can download precompiled binaries for Windows, macOS and Linux (Flatpak) here:
 https://vocaluxe.org/#download
 
 ## 3. Contributing
@@ -36,7 +46,13 @@ Check out [milestones](https://github.com/Vocaluxe/Vocaluxe/milestones) or our [
 ### Build Vocaluxe
 Building Vocaluxe is easy:
 Just follow the guide on our wiki to clone the repository and create your own Vocaluxe build:
-[Build Vocaluxe (Windows)](https://github.com/Vocaluxe/Vocaluxe/wiki/HowTo:-Build-Vocaluxe-(Windows))
+[HowToBuildWin.md](HowToBuildWin.md)
+
+For macOS (Apple Silicon) see [HowToBuildMac.md](HowToBuildMac.md).
+
+For Linux (x64) and the Flatpak see [HowToBuildLinux.md](HowToBuildLinux.md).
+
+The WebApp and the webserver (build with Node.js, development, REST API, translations) are described in [VocaluxeWeb/README.md](VocaluxeWeb/README.md).
 
 ### Submit your change
 Upload your changes to your fork and open a new pull request.

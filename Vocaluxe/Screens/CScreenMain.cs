@@ -15,8 +15,9 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
-using System.Windows.Forms;
+using System.Diagnostics;
 using Vocaluxe.Base;
+using Vocaluxe.Base.Web;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
 
@@ -27,11 +28,13 @@ namespace Vocaluxe.Screens
         // Version number for theme files. Increment it, if you've changed something on the theme files!
         protected override int _ScreenVersion
         {
-            get { return 2; }
+            get { return 7; }
         }
 
         private const string _ButtonSing = "ButtonSing";
         private const string _ButtonParty = "ButtonParty";
+        private const string _ButtonJukebox = "ButtonJukebox";
+        private const string _ButtonStatistics = "ButtonStatistics";
         private const string _ButtonOptions = "ButtonOptions";
         private const string _ButtonProfiles = "ButtonProfiles";
         private const string _ButtonExit = "ButtonExit";
@@ -39,6 +42,17 @@ namespace Vocaluxe.Screens
         private const string _TextWarningProfiles = "TextWarningProfiles";
         private const string _TextRelease = "TextRelease";
 
+        private const string _ButtonWebQueue = "ButtonWebQueue";
+        private const string _StaticServerQR = "StaticServerQR";
+        private const string _TextServerOff = "TextServerOff";
+        private const string _TextServerOffInfo = "TextServerOffInfo";
+        private const string _StaticLogo = "LogoMain";
+        private const string _QueueLayoutSuffix = "Queue";
+
+        private const long _InfoRefreshIntervalMs = 1000;
+
+        private readonly Stopwatch _InfoTimer = new Stopwatch();
+        private bool _QueueLayoutActive;
         private int _WarningStream = -1;
         private bool _HasPlayedWarningSound = false;
 
@@ -56,7 +70,7 @@ namespace Vocaluxe.Screens
             base.Init();
 
             _ThemeStatics = new string[] { "StaticMenuBar", _StaticWarningProfiles };
-            _ThemeButtons = new string[] { _ButtonSing, _ButtonParty, _ButtonOptions, _ButtonProfiles, _ButtonExit };
+            _ThemeButtons = new string[] { _ButtonSing, _ButtonParty, _ButtonJukebox, _ButtonStatistics, _ButtonOptions, _ButtonProfiles, _ButtonExit };
             _ThemeTexts = new string[] { _TextRelease, _TextWarningProfiles };
         }
 
@@ -69,11 +83,33 @@ namespace Vocaluxe.Screens
             _Statics[_StaticWarningProfiles].Visible = false;
             _Texts[_TextWarningProfiles].Visible = false;
             _SelectElement(_Buttons[_ButtonSing]);
+            _HideQueueLayout();
+            _QueueLayoutActive = false;
+            _UpdateWebQueue();
+        }
+
+        public override void ReloadSkin()
+        {
+            base.ReloadSkin();
+            _QueueLayoutActive = false;
+            _UpdateWebQueue();
+        }
+
+        public override void OnShow()
+        {
+            base.OnShow();
+            _UpdateWebQueue();
         }
 
         public override bool HandleInput(SKeyEvent keyEvent)
         {
+            var wasWebQueueSelected = _IsWebQueueSelected();
             base.HandleInput(keyEvent);
+
+            if (wasWebQueueSelected && keyEvent.Key == Keys.Left && _Buttons[_ButtonSing].Selectable)
+            {
+                _SelectElement(_Buttons[_ButtonSing]);
+            }
 
             if (keyEvent.KeyPressed) { }
             else
@@ -81,7 +117,7 @@ namespace Vocaluxe.Screens
                 switch (keyEvent.Key)
                 {
                     case Keys.O:
-                        CGraphics.FadeTo(EScreen.Options);
+                        CGraphics.FadeTo(EScreen.OptionsGame);
                         _LeaveScreen();
                         break;
 
@@ -118,9 +154,21 @@ namespace Vocaluxe.Screens
                             _LeaveScreen();
                         }
 
+                        if (_Buttons[_ButtonJukebox].Selected)
+                        {
+                            CGraphics.FadeTo(EScreen.Jukebox);
+                            _LeaveScreen();
+                        }
+
+                        if (_Buttons[_ButtonStatistics].Selected)
+                        {
+                            CGraphics.FadeTo(EScreen.Statistics);
+                            _LeaveScreen();
+                        }
+
                         if (_Buttons[_ButtonOptions].Selected)
                         {
-                            CGraphics.FadeTo(EScreen.Options);
+                            CGraphics.FadeTo(EScreen.OptionsGame);
                             _LeaveScreen();
                         }
 
@@ -128,6 +176,11 @@ namespace Vocaluxe.Screens
                         {
                             CGraphics.FadeTo(EScreen.Profiles);
                             _LeaveScreen();
+                        }
+
+                        if (_IsWebQueueSelected())
+                        {
+                            _OpenWebQueue();
                         }
 
                         if (_Buttons[_ButtonExit].Selected)
@@ -165,9 +218,21 @@ namespace Vocaluxe.Screens
                     _LeaveScreen();
                 }
 
+                if (_Buttons[_ButtonJukebox].Selected)
+                {
+                    CGraphics.FadeTo(EScreen.Jukebox);
+                    _LeaveScreen();
+                }
+
+                if (_Buttons[_ButtonStatistics].Selected)
+                {
+                    CGraphics.FadeTo(EScreen.Statistics);
+                    _LeaveScreen();
+                }
+
                 if (_Buttons[_ButtonOptions].Selected)
                 {
-                    CGraphics.FadeTo(EScreen.Options);
+                    CGraphics.FadeTo(EScreen.OptionsGame);
                     _LeaveScreen();
                 }
 
@@ -175,6 +240,11 @@ namespace Vocaluxe.Screens
                 {
                     CGraphics.FadeTo(EScreen.Profiles);
                     _LeaveScreen();
+                }
+
+                if (_IsWebQueueSelected())
+                {
+                    _OpenWebQueue();
                 }
 
                 if (_Buttons[_ButtonExit].Selected)
@@ -188,11 +258,24 @@ namespace Vocaluxe.Screens
 
         public override bool UpdateGame()
         {
+            if (_InfoTimer.ElapsedMilliseconds > _InfoRefreshIntervalMs)
+            {
+                _UpdateWebQueue();
+            }
+
             var profileOK = CProfiles.NumProfiles > 0;
             _Statics[_StaticWarningProfiles].Visible = !profileOK;
             _Texts[_TextWarningProfiles].Visible = !profileOK;
             _Buttons[_ButtonSing].Selectable = profileOK;
             _Buttons[_ButtonParty].Selectable = profileOK;
+            _Buttons[_ButtonSing].Visible = profileOK;
+            _Buttons[_ButtonParty].Visible = profileOK;
+            _Buttons[_ButtonJukebox].Selectable = profileOK;
+            _Buttons[_ButtonJukebox].Visible = profileOK;
+            if (_Buttons.ContainsKey(_ButtonWebQueue))
+            {
+                _Buttons[_ButtonWebQueue].Selectable = profileOK;
+            }
 
             if (_Texts[_TextWarningProfiles].Visible && !_HasPlayedWarningSound)
             {
@@ -201,6 +284,121 @@ namespace Vocaluxe.Screens
             }
 
             return true;
+        }
+
+        private bool _IsWebQueueSelected()
+        {
+            return _Buttons.ContainsKey(_ButtonWebQueue) && _Buttons[_ButtonWebQueue].Selected;
+        }
+
+        private void _OpenWebQueue()
+        {
+            CParty.SetNormalGameMode();
+            CWebQueue.Open(EScreen.Main);
+            _LeaveScreen();
+        }
+
+        private void _UpdateWebQueue()
+        {
+            _InfoTimer.Restart();
+            var showQueue = _Buttons.ContainsKey(_ButtonWebQueue) && CConfig.Config.Server.ShowQueueInMainMenu == EOffOn.TR_CONFIG_ON;
+            var serverRunning = CWebServer.IsServerRunning();
+
+            if (_Buttons.ContainsKey(_ButtonWebQueue))
+            {
+                if (!showQueue && _Buttons[_ButtonWebQueue].Selected)
+                {
+                    _SelectElement(_Buttons[_ButtonSing]);
+                }
+
+                _Buttons[_ButtonWebQueue].Visible = showQueue;
+            }
+
+            if (_Statics.ContainsKey(_StaticServerQR))
+            {
+                _Statics[_StaticServerQR].Visible = showQueue && serverRunning;
+                _Statics[_StaticServerQR].Texture = showQueue && serverRunning ? CPopupScreenServerQR.GetServerQR() : null;
+            }
+
+            _SetTextVisible(_TextServerOff, showQueue && !serverRunning);
+            _SetTextVisible(_TextServerOffInfo, showQueue && !serverRunning);
+
+            _SetQueueLayout(showQueue);
+        }
+
+        private void _SetTextVisible(string name, bool visible)
+        {
+            if (_Texts.ContainsKey(name))
+            {
+                _Texts[name].Visible = visible;
+            }
+        }
+
+        private void _HideQueueLayout()
+        {
+            foreach (var name in _ThemeButtons)
+            {
+                if (_Buttons.ContainsKey(name + _QueueLayoutSuffix))
+                {
+                    _Buttons[name + _QueueLayoutSuffix].Visible = false;
+                }
+            }
+
+            foreach (var name in new string[] { _StaticLogo, _StaticWarningProfiles })
+            {
+                if (_Statics.ContainsKey(name + _QueueLayoutSuffix))
+                {
+                    _Statics[name + _QueueLayoutSuffix].Visible = false;
+                }
+            }
+
+            _SetTextVisible(_TextWarningProfiles + _QueueLayoutSuffix, false);
+        }
+
+        private void _SetQueueLayout(bool active)
+        {
+            if (_QueueLayoutActive == active)
+            {
+                return;
+            }
+
+            _QueueLayoutActive = active;
+            foreach (var name in _ThemeButtons)
+            {
+                _Buttons[name].ReloadSkin();
+                if (active && _Buttons.ContainsKey(name + _QueueLayoutSuffix))
+                {
+                    var layout = _Buttons[name + _QueueLayoutSuffix];
+                    _Buttons[name].MaxRect = layout.MaxRect;
+                    _CopyTextLayout(layout.Text, _Buttons[name].Text);
+                }
+            }
+
+            foreach (var name in new string[] { _StaticLogo, _StaticWarningProfiles })
+            {
+                if (!_Statics.ContainsKey(name))
+                {
+                    continue;
+                }
+
+                _Statics[name].ReloadSkin();
+                if (active && _Statics.ContainsKey(name + _QueueLayoutSuffix))
+                {
+                    _Statics[name].MaxRect = _Statics[name + _QueueLayoutSuffix].MaxRect;
+                }
+            }
+
+            _Texts[_TextWarningProfiles].ReloadSkin();
+            if (active && _Texts.ContainsKey(_TextWarningProfiles + _QueueLayoutSuffix))
+            {
+                _CopyTextLayout(_Texts[_TextWarningProfiles + _QueueLayoutSuffix], _Texts[_TextWarningProfiles]);
+            }
+        }
+
+        private static void _CopyTextLayout(CText source, CText target)
+        {
+            target.MaxRect = source.MaxRect;
+            target.Font = new CFont(source.Font);
         }
 
         private void _LeaveScreen()
