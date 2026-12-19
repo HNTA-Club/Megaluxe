@@ -20,12 +20,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using Vocaluxe.Base;
-<<<<<<< HEAD
-using Vocaluxe.Base.Server;
-using Vocaluxe.Training;
-=======
 using Vocaluxe.Base.Web;
->>>>>>> sync/upstream-net10
+using Vocaluxe.Training;
 using VocaluxeLib;
 using VocaluxeLib.Game;
 using VocaluxeLib.Menu;
