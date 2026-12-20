@@ -218,14 +218,14 @@
       </Reflection>
     </Text>
     <Text Name="TextSearchBarTitle">
-      <X>150</X>
-      <Y>918</Y>
+      <X>325</X>
+      <Y>917</Y>
       <Z>0</Z>
       <H>40.5</H>
       <MaxW>0</MaxW>
       <Color Name="Invisible" />
       <SelColor Name="TextSelColor" />
-      <Align>Right</Align>
+      <Align>Center</Align>
       <ResizeAlign>Center</ResizeAlign>
       <Style>Bold</Style>
       <Font>Outline</Font>
