@@ -415,6 +415,11 @@ namespace Vocaluxe.Lib
                 case SDL_Keycode.SDLK_RIGHTBRACKET:
                     return Keys.OemCloseBrackets;
                 case SDL_Keycode.SDLK_APOSTROPHE:
+                    if (scancode == SDL_Scancode.SDL_SCANCODE_BACKSLASH || scancode == SDL_Scancode.SDL_SCANCODE_NONUSHASH)
+                    {
+                        return Keys.Oem2;
+                    }
+
                     return Keys.OemQuotes;
                 case (SDL_Keycode)0xE5: // å (Nordic)
                     return Keys.Oem6;
