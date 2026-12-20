@@ -23,6 +23,13 @@ using VocaluxeLib.Songs;
 
 namespace Vocaluxe.Base
 {
+    enum EAudioTrackFilter
+    {
+        All,
+        Instrumental,
+        Vocals
+    }
+
     class CSongFilter : CObservable
     {
         private readonly List<CSong> _FilteredSongs = new List<CSong>();
@@ -30,6 +37,7 @@ namespace Vocaluxe.Base
         private String _SearchString = string.Empty;
         private EDuetOptions _DuetOptions = EDuetOptions.All;
         private int _PlaylistId = -1;
+        private EAudioTrackFilter _AudioTrackFilter = EAudioTrackFilter.All;
 
         public List<CSong> FilteredSongs
         {
@@ -62,6 +70,19 @@ namespace Vocaluxe.Base
                 {
                     _SetChanged();
                     _DuetOptions = value;
+                }
+            }
+        }
+
+        public EAudioTrackFilter AudioTrackFilter
+        {
+            get { return _AudioTrackFilter; }
+            set
+            {
+                if (value != _AudioTrackFilter)
+                {
+                    _AudioTrackFilter = value;
+                    _SetChanged();
                 }
             }
         }
@@ -197,6 +218,16 @@ namespace Vocaluxe.Base
             foreach (var song in CSongs.Songs)
             {
                 if (_PlaylistId != -1 && !CBase.Playlist.ContainsSong(_PlaylistId, song.Id))
+                {
+                    continue;
+                }
+
+                if (_AudioTrackFilter == EAudioTrackFilter.Instrumental && !song.HasInstrumental())
+                {
+                    continue;
+                }
+
+                if (_AudioTrackFilter == EAudioTrackFilter.Vocals && (!song.HasInstrumental() || !song.HasVocals()))
                 {
                     continue;
                 }

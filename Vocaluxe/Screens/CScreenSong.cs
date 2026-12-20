@@ -653,6 +653,14 @@ namespace Vocaluxe.Screens
                             }
 
                             break;
+
+                        case Keys.OemMinus:
+                            if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
+                            {
+                                _ToggleAudioTrackFilter();
+                            }
+
+                            break;
                     }
 
                     if (!_SearchActive)
@@ -1114,6 +1122,10 @@ namespace Vocaluxe.Screens
             _InfoSongId = -1;
 
             _Sso = CParty.GetSongSelectionOptions();
+            if (_Sso.Selection.PartyMode)
+            {
+                CSongs.Filter.AudioTrackFilter = EAudioTrackFilter.All;
+            }
             CSongs.Sort(_Sso.Sorting.SongSorting, _Sso.Sorting.Tabs, _Sso.Sorting.IgnoreArticles, _Sso.Sorting.SearchString, _Sso.Sorting.DuetOptions,
                 _Sso.Sorting.FilterPlaylistId);
             if (_Sso.Selection.CategoryIndex != -1 && _Sso.Selection.CategoryIndex != CBase.Songs.GetCurrentCategoryIndex())
@@ -1226,7 +1238,17 @@ namespace Vocaluxe.Screens
                 }
             }
 
-            _Texts[_TextCategory].Text = CSongs.GetCurrentCategoryName();
+            var categoryText = CLanguage.Translate(CSongs.GetCurrentCategoryName());
+            if (CSongs.Filter.AudioTrackFilter == EAudioTrackFilter.Instrumental)
+            {
+                categoryText = string.IsNullOrEmpty(categoryText) ? "[Instrumental]" : categoryText + " [Instrumental]";
+            }
+            else if (CSongs.Filter.AudioTrackFilter == EAudioTrackFilter.Vocals)
+            {
+                categoryText = string.IsNullOrEmpty(categoryText) ? "[Vocals]" : categoryText + " [Vocals]";
+            }
+
+            _Texts[_TextCategory].Text = categoryText;
 
             var selectionText = "";
             if (CSongs.IsInCategory)
@@ -2121,6 +2143,96 @@ namespace Vocaluxe.Screens
             CSongs.Sort(_Sso.Sorting.SongSorting, _Sso.Sorting.Tabs, _Sso.Sorting.IgnoreArticles, _Sso.Sorting.SearchString, _Sso.Sorting.DuetOptions,
                 _Sso.Sorting.FilterPlaylistId);
             _SongMenu.OnShow();
+        }
+
+        private void _ToggleAudioTrackFilter()
+        {
+            var oldSongId = -1;
+            if (CSongs.IsInCategory)
+            {
+                var previewNr = _SongMenu.GetPreviewSongNr();
+                if (previewNr >= 0 && previewNr < CSongs.VisibleSongs.Count)
+                {
+                    oldSongId = CSongs.VisibleSongs[previewNr].Id;
+                }
+            }
+
+            EAudioTrackFilter next;
+            switch (CSongs.Filter.AudioTrackFilter)
+            {
+                case EAudioTrackFilter.All:
+                    next = EAudioTrackFilter.Instrumental;
+                    break;
+                case EAudioTrackFilter.Instrumental:
+                    var instCount = 0;
+                    var vocalsCount = 0;
+                    foreach (var s in CSongs.Songs)
+                    {
+                        if (s.HasInstrumental())
+                        {
+                            instCount++;
+                            if (s.HasVocals())
+                            {
+                                vocalsCount++;
+                            }
+                        }
+                    }
+
+                    next = vocalsCount > 0 && vocalsCount < instCount ? EAudioTrackFilter.Vocals : EAudioTrackFilter.All;
+                    break;
+                default:
+                    next = EAudioTrackFilter.All;
+                    break;
+            }
+
+            CSongs.Filter.AudioTrackFilter = next;
+            _InfoSongId = -1;
+            var matchCount = CSongs.Filter.FilteredSongs.Count;
+
+            if (_Sso.Sorting.Tabs == EOffOn.TR_CONFIG_ON)
+            {
+                CSongs.Category = -1;
+                _SongMenu.Update(_Sso);
+                _SongMenu.OnShow();
+            }
+            else if (matchCount == 0)
+            {
+                CSongs.Category = -1;
+                _SongMenu.OnHide();
+                _SongMenu.Update(_Sso);
+                _SongMenu.OnShow();
+            }
+            else
+            {
+                CSongs.Category = 0;
+                _SongMenu.Update(_Sso);
+                var targetIndex = oldSongId >= 0 ? CSongs.GetVisibleSongNumber(oldSongId) : -1;
+                if (targetIndex < 0)
+                {
+                    targetIndex = _GetFirstRankedSongIndexIfDifficulty();
+                }
+
+                if (targetIndex < 0)
+                {
+                    targetIndex = 0;
+                }
+
+                _SongMenu.SetSelectedSong(targetIndex);
+                _SongMenu.OnShow();
+            }
+
+            switch (next)
+            {
+                case EAudioTrackFilter.Instrumental:
+                    _ShowInfoText("Filter: Instrumental (" + matchCount + ")");
+                    break;
+                case EAudioTrackFilter.Vocals:
+                    _ShowInfoText("Filter: Instrumental + Vocals (" + matchCount + ")");
+                    break;
+                default:
+                    _ShowInfoText("Filter: Off (" + matchCount + ")");
+                    break;
+            }
         }
 
         private void _ApplyNewSearchFilter(string newFilterString)
