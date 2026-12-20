@@ -558,7 +558,7 @@ namespace Vocaluxe.Lib.Video.FFmpeg
                         }
 
                         _WaitCount = 0;
-                        Thread.Sleep(5); //Sleep for a bit to give other threads an opportunity to run
+                        Thread.Yield();
                     }
                     else if (_WaitCount > 3)
                     {

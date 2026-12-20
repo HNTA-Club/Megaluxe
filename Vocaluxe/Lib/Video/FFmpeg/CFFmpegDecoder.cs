@@ -838,9 +838,49 @@ namespace Vocaluxe.Lib.Video.FFmpeg
                 return ffmpeg.av_image_copy_to_buffer((byte*)Buffer, BufferSize, data, lineSize, AVPixelFormat.AV_PIX_FMT_YUV420P, Width, Height, 1) >= 0;
             }
 
+            if (OutputYuv && format == AVPixelFormat.AV_PIX_FMT_NV12 && frame->width == Width && frame->height == Height)
+            {
+                var uvWidth = (Width + 1) / 2;
+                var uvHeight = (Height + 1) / 2;
+                var ySize = Width * Height;
+                var uvSize = uvWidth * uvHeight;
+                var requiredSize = ySize + 2 * uvSize;
+                if (Buffer != IntPtr.Zero && BufferSize >= requiredSize && frame->data[0] != null && frame->data[1] != null &&
+                    frame->linesize[0] >= Width && frame->linesize[1] >= uvWidth * 2)
+                {
+                    _UpdateColorRows(_Frame->colorspace, _Frame->color_range == AVColorRange.AVCOL_RANGE_JPEG);
+                    var dstY = (byte*)Buffer;
+                    var dstU = dstY + ySize;
+                    var dstV = dstU + uvSize;
+                    var srcY = frame->data[0];
+                    var srcYStride = frame->linesize[0];
+                    for (var y = 0; y < Height; y++)
+                    {
+                        System.Buffer.MemoryCopy(srcY + (long)y * srcYStride, dstY + (long)y * Width, Width, Width);
+                    }
+
+                    var srcUV = frame->data[1];
+                    var srcUVStride = frame->linesize[1];
+                    for (var y = 0; y < uvHeight; y++)
+                    {
+                        var srcRow = srcUV + (long)y * srcUVStride;
+                        var dstURow = dstU + (long)y * uvWidth;
+                        var dstVRow = dstV + (long)y * uvWidth;
+                        for (var x = 0; x < uvWidth; x++)
+                        {
+                            dstURow[x] = srcRow[x * 2];
+                            dstVRow[x] = srcRow[x * 2 + 1];
+                        }
+                    }
+
+                    return true;
+                }
+            }
+
             _UpdateColorRows(_Frame->colorspace, false);
+            var swsFlags = frame->width == Width && frame->height == Height ? SwsFlags.SWS_FAST_BILINEAR : SwsFlags.SWS_BICUBIC;
             _SwsContext = ffmpeg.sws_getCachedContext(_SwsContext, frame->width, frame->height, format, Width, Height, _OutputPixelFormat,
-                (int)SwsFlags.SWS_BICUBIC, null, null, null);
+                (int)swsFlags, null, null, null);
             if (_SwsContext == null)
             {
                 return false;
