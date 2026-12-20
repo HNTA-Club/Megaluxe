@@ -408,7 +408,11 @@ float4 PS(SPixel input) : SV_TARGET
             using (var swapChain2 = _SwapChain.QueryInterface<IDXGISwapChain2>())
             {
                 swapChain2.MaximumFrameLatency = 1;
-                _FrameLatencyWaitHandle = new EventWaitHandle(false, EventResetMode.AutoReset) { SafeWaitHandle = new SafeWaitHandle(swapChain2.FrameLatencyWaitableObject, true) };
+                var waitHandle = new EventWaitHandle(false, EventResetMode.AutoReset);
+                var oldHandle = waitHandle.SafeWaitHandle;
+                waitHandle.SafeWaitHandle = new SafeWaitHandle(swapChain2.FrameLatencyWaitableObject, true);
+                oldHandle.Dispose();
+                _FrameLatencyWaitHandle = waitHandle;
             }
 
             _Factory.MakeWindowAssociation(hwnd, WindowAssociationFlags.IgnoreAltEnter);
@@ -620,9 +624,8 @@ float4 PS(SPixel input) : SV_TARGET
         ///     Unloads all Textures and other objects used by Direct3D for rendering
         /// </summary>
         /// <returns></returns>
-        public override void Close()
+        protected override void _CloseRenderer()
         {
-            base.Close();
             _Context?.ClearState();
             _DisposeSizeDependentResources();
             _YuvConstantBuffer?.Dispose();
@@ -959,56 +962,71 @@ float4 PS(SPixel input) : SV_TARGET
             var height = texture.DataSize.Height;
             var planeWidths = new[] { width, (width + 1) / 2, (width + 1) / 2 };
             var planeHeights = new[] { height, (height + 1) / 2, (height + 1) / 2 };
-            if (texture.Planes == null)
+            var requiredBytes = planeWidths[0] * planeHeights[0] + planeWidths[1] * planeHeights[1] + planeWidths[2] * planeHeights[2];
+            if (data == null || data.Length < requiredBytes)
             {
-                texture.Planes = new ID3D11Texture2D[3];
-                texture.PlaneViews = new ID3D11ShaderResourceView[3];
-                for (var i = 0; i < 3; i++)
+                return;
+            }
+
+            try
+            {
+                if (texture.Planes == null)
                 {
-                    texture.Planes[i] = _Device.CreateTexture2D(new Texture2DDescription(Format.R8_UNorm, (uint)planeWidths[i], (uint)planeHeights[i], 1, 1,
-                        BindFlags.ShaderResource, ResourceUsage.Default, CpuAccessFlags.None, 1, 0, ResourceOptionFlags.None));
-                    texture.PlaneViews[i] = _Device.CreateShaderResourceView(texture.Planes[i]);
+                    texture.Planes = new ID3D11Texture2D[3];
+                    texture.PlaneViews = new ID3D11ShaderResourceView[3];
+                    for (var i = 0; i < 3; i++)
+                    {
+                        texture.Planes[i] = _Device.CreateTexture2D(new Texture2DDescription(Format.R8_UNorm, (uint)planeWidths[i], (uint)planeHeights[i], 1, 1,
+                            BindFlags.ShaderResource, ResourceUsage.Default, CpuAccessFlags.None, 1, 0, ResourceOptionFlags.None));
+                        texture.PlaneViews[i] = _Device.CreateShaderResourceView(texture.Planes[i]);
+                    }
+
+                    texture.TargetView = _Device.CreateRenderTargetView(texture.D3DTexture,
+                        new RenderTargetViewDescription(RenderTargetViewDimension.Texture2D, Format.B8G8R8A8_UNorm, 0));
                 }
 
-                texture.TargetView = _Device.CreateRenderTargetView(texture.D3DTexture,
-                    new RenderTargetViewDescription(RenderTargetViewDimension.Texture2D, Format.B8G8R8A8_UNorm, 0));
-            }
-
-            fixed (byte* source = data)
-            {
-                var offset = 0;
-                for (var i = 0; i < 3; i++)
+                fixed (byte* source = data)
                 {
-                    _Context.UpdateSubresource(texture.Planes[i], 0, null, (IntPtr)(source + offset), (uint)planeWidths[i], 0);
-                    offset += planeWidths[i] * planeHeights[i];
+                    var offset = 0;
+                    for (var i = 0; i < 3; i++)
+                    {
+                        _Context.UpdateSubresource(texture.Planes[i], 0, null, (IntPtr)(source + offset), (uint)planeWidths[i], 0);
+                        offset += planeWidths[i] * planeHeights[i];
+                    }
+                }
+
+                var constants = new float[16];
+                Array.Copy(yuvToRgbRows, constants, 12);
+                constants[12] = width;
+                constants[13] = height;
+                _Context.UpdateSubresource(constants, _YuvConstantBuffer);
+
+                _Context.OMSetRenderTargets(texture.TargetView, null);
+                _Context.RSSetViewport(new Viewport(0, 0, width, height, 0f, 1f));
+                _Context.IASetInputLayout(null);
+                _Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+                _Context.VSSetShader(_YuvVertexShader);
+                _Context.PSSetShader(_YuvPixelShader);
+                _Context.PSSetConstantBuffer(0, _YuvConstantBuffer);
+                _Context.PSSetShaderResources(0, texture.PlaneViews);
+                _Context.PSSetSampler(0, _SamplerState);
+                _Context.OMSetBlendState(null);
+                _Context.OMSetDepthStencilState(null, 0);
+                _Context.Draw(3, 0);
+                _Context.PSSetShaderResources(0, new ID3D11ShaderResourceView[3]);
+                if (texture.HasMips)
+                {
+                    _Context.GenerateMips(texture.View);
                 }
             }
-
-            var constants = new float[16];
-            Array.Copy(yuvToRgbRows, constants, 12);
-            constants[12] = width;
-            constants[13] = height;
-            _Context.UpdateSubresource(constants, _YuvConstantBuffer);
-
-            _Context.OMSetRenderTargets(texture.TargetView, null);
-            _Context.RSSetViewport(new Viewport(0, 0, width, height, 0f, 1f));
-            _Context.IASetInputLayout(null);
-            _Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-            _Context.VSSetShader(_YuvVertexShader);
-            _Context.PSSetShader(_YuvPixelShader);
-            _Context.PSSetConstantBuffer(0, _YuvConstantBuffer);
-            _Context.PSSetShaderResources(0, texture.PlaneViews);
-            _Context.PSSetSampler(0, _SamplerState);
-            _Context.OMSetBlendState(null);
-            _Context.OMSetDepthStencilState(null, 0);
-            _Context.Draw(3, 0);
-            _Context.PSSetShaderResources(0, new ID3D11ShaderResourceView[3]);
-            if (texture.HasMips)
+            catch (SharpGenException e)
             {
-                _Context.GenerateMips(texture.View);
+                CLog.Warning("Failed to write YUV video frame to D3D11 texture ({Width}x{Height}): {Message}", CLog.Params(width, height, e.Message));
             }
-
-            _ApplyPipeline();
+            finally
+            {
+                _ApplyPipeline();
+            }
         }
 
         protected override void _WriteDataToTexture(CD3DTexture texture, byte[] data)

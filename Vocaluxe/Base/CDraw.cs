@@ -46,6 +46,11 @@ namespace Vocaluxe.Base
             _Transforms.Add(new STransform { Scale = scale, CenterX = centerX, CenterY = centerY, OffsetY = offsetY, Alpha = alpha });
         }
 
+        public static void ClearTransforms()
+        {
+            _Transforms.Clear();
+        }
+
         public static void PopTransform()
         {
             if (_Transforms.Count > 0)

@@ -221,6 +221,7 @@ namespace VocaluxeLib
         // ReSharper disable InconsistentNaming
         TR_CONFIG_LIST, // list of covers and artist - title
         TR_CONFIG_TILE_BOARD, //chessboard like
+        TR_CONFIG_CLASSIC_LIST, // classic single-line list
         // ReSharper restore InconsistentNaming
     }
 

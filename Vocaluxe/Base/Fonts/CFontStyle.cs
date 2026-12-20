@@ -32,10 +32,12 @@ namespace Vocaluxe.Base.Fonts
         public readonly SColorF OutlineColor;
         private readonly float _MaxGlyphHeight;
         private readonly Dictionary<char, CGlyph> _Glyphs = new Dictionary<char, CGlyph>();
+        private readonly object _TypefaceLock = new object();
         private SKTypeface _Typeface;
         private bool _TypefaceLoaded;
         private readonly Dictionary<char, SKTypeface> _FallbackTypefaces = new Dictionary<char, SKTypeface>();
         private readonly Dictionary<string, SKTypeface> _FallbackFamilies = new Dictionary<string, SKTypeface>();
+        private readonly Dictionary<SKTypeface, SKFont> _GlyphCheckFonts = new Dictionary<SKTypeface, SKFont>();
 
         public CFontStyle(string file, float outline, SColorF outlineColor)
         {
@@ -70,18 +72,29 @@ namespace Vocaluxe.Base.Fonts
         {
             if (!_TypefaceLoaded)
             {
-                _TypefaceLoaded = true;
-                try
+                lock (_TypefaceLock)
                 {
-                    _Typeface = SKTypeface.FromFile(_FilePath);
-                    if (_Typeface == null)
+                    if (!_TypefaceLoaded)
                     {
-                        CLog.Error("Error opening font file " + _FilePath);
+                        try
+                        {
+                            var loaded = SKTypeface.FromFile(_FilePath);
+                            if (loaded == null)
+                            {
+                                CLog.Error("Error opening font file " + _FilePath);
+                            }
+
+                            _Typeface = loaded;
+                        }
+                        catch (Exception e)
+                        {
+                            CLog.Error("Error opening font file " + _FilePath + ": " + e.Message);
+                        }
+                        finally
+                        {
+                            _TypefaceLoaded = true;
+                        }
                     }
-                }
-                catch (Exception e)
-                {
-                    CLog.Error("Error opening font file " + _FilePath + ": " + e.Message);
                 }
             }
 
@@ -136,10 +149,22 @@ namespace Vocaluxe.Base.Fonts
             }
         }
 
-        private static bool _ContainsGlyph(SKTypeface typeface, char chr)
+        private bool _ContainsGlyph(SKTypeface typeface, char chr)
         {
-            using (var font = new SKFont(typeface))
+            if (typeface == null)
             {
+                return false;
+            }
+
+            lock (_GlyphCheckFonts)
+            {
+                SKFont font;
+                if (!_GlyphCheckFonts.TryGetValue(typeface, out font))
+                {
+                    font = new SKFont(typeface);
+                    _GlyphCheckFonts[typeface] = font;
+                }
+
                 return font.ContainsGlyph(chr);
             }
         }
@@ -214,6 +239,16 @@ namespace Vocaluxe.Base.Fonts
         {
             if (!_Disposed)
             {
+                lock (_GlyphCheckFonts)
+                {
+                    foreach (var font in _GlyphCheckFonts.Values)
+                    {
+                        font.Dispose();
+                    }
+
+                    _GlyphCheckFonts.Clear();
+                }
+
                 if (_Typeface != null)
                 {
                     _Typeface.Dispose();

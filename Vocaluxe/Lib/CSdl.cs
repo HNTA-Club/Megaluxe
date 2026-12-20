@@ -72,6 +72,11 @@ namespace Vocaluxe.Lib
 
         private static void _OnCloseSignal(PosixSignalContext context)
         {
+            if (!_Initialized)
+            {
+                return;
+            }
+
             // Close Vocaluxe as with the close button of the window. A second signal stops the process at once, e.g. if the shutdown hangs.
             var quit = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_QUIT };
             context.Cancel = Interlocked.Increment(ref _CloseSignalCount) == 1 && SDL3.SDL_PushEvent(&quit);
@@ -84,8 +89,18 @@ namespace Vocaluxe.Lib
                 return;
             }
 
-            SDL3.SDL_Quit();
             _Initialized = false;
+            if (_CloseSignals != null)
+            {
+                foreach (var signal in _CloseSignals)
+                {
+                    signal?.Dispose();
+                }
+
+                _CloseSignals = null;
+            }
+
+            SDL3.SDL_Quit();
         }
 
         public static void DoEvents()

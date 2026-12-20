@@ -55,7 +55,7 @@ namespace Vocaluxe.Reporting
         private string _LogFile;
         private string _Log;
 
-        private const string _NewIssueUrl = "https://github.com/Vocaluxe/Vocaluxe/issues/new?body=";
+        private const string _NewIssueUrl = "https://github.com/HNTA-Club/Megaluxe/issues/new?body=";
         private const int _MaxIssueUrlLength = 6000;
         private const int _MaxIssueErrorLength = 1000;
 

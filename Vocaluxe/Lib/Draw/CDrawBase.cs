@@ -458,6 +458,7 @@ namespace Vocaluxe.Lib.Draw
 
                 //Clear the previous Frame
                 _ClearScreen();
+                CDraw.ClearTransforms();
                 if (!CGraphics.Draw())
                 {
                     _Run = false;

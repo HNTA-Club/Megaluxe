@@ -83,9 +83,11 @@ namespace VocaluxeLib.Songs
 
     public partial class CSong
     {
+        private static readonly SemaphoreSlim _CoverLoadSemaphore = new SemaphoreSlim(2, 2);
         private volatile CTextureRef _CoverTextureSmall;
         private readonly object _CoverLock = new object();
         private int _CoverLoadingStarted;
+        private int _CoverLoadFailures;
         private CTextureRef _CoverTextureBig;
 
         public SMedley Medley;
@@ -140,6 +142,7 @@ namespace VocaluxeLib.Songs
                 {
                     Task.Run(() =>
                     {
+                        _CoverLoadSemaphore.Wait();
                         try
                         {
                             LoadSmallCover();
@@ -147,6 +150,14 @@ namespace VocaluxeLib.Songs
                         catch (Exception e)
                         {
                             CLog.Error(e, "Error loading cover for {SongFileName}: {ExceptionMessage}", CLog.Params(FileName, e.Message));
+                            if (Interlocked.Increment(ref _CoverLoadFailures) < 2)
+                            {
+                                Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                            }
+                        }
+                        finally
+                        {
+                            _CoverLoadSemaphore.Release();
                         }
                     });
                 }
@@ -157,7 +168,7 @@ namespace VocaluxeLib.Songs
 
         public CTextureRef CoverTextureBig
         {
-            get => _CoverTextureBig ?? _CoverTextureSmall;
+            get => _CoverTextureBig ?? _CoverTextureSmall ?? CoverTextureSmallNoWait;
         }
 
         public string Title = string.Empty;

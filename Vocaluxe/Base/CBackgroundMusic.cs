@@ -416,7 +416,7 @@ namespace Vocaluxe.Base
             }
 
             //Change song position only if song is changed or near to end
-            var songChanged = _CurPlayer.SongId != song.Id;
+            var songChanged = !IsPlayingPreview || _CurPlayer.SongId != song.Id;
             if (!songChanged && _CurPlayer.Position + 30 < _CurPlayer.Length)
             {
                 return;
@@ -462,6 +462,12 @@ namespace Vocaluxe.Base
             if (!IsPlayingPreview)
             {
                 return;
+            }
+
+            lock (_PreviewStartHelperTaskLock)
+            {
+                _PreviewStartHelperTask = null;
+                _PreviewStartWaitCounter = 0;
             }
 
             Stop();
