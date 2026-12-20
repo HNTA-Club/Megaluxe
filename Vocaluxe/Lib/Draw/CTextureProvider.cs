@@ -528,10 +528,10 @@ namespace Vocaluxe.Lib.Draw
                         Debug.Assert(!oldTexture.IsLoaded);
                         if (oldTexture.RefCount <= 0)
                         {
-                            var bmp = q.Data as SKBitmap;
-                            if (bmp != null)
+                            var unusedBmp = q.Data as SKBitmap;
+                            if (unusedBmp != null)
                             {
-                                bmp.Dispose();
+                                unusedBmp.Dispose();
                             }
 
                             continue;
@@ -539,23 +539,42 @@ namespace Vocaluxe.Lib.Draw
 
                         TTextureType texture = null;
                         // ReSharper disable CanBeReplacedWithTryCastAndCheckForNull
-                        if (q.Data is SKBitmap)
-                        {
-                            var bmp = (SKBitmap)q.Data;
-                            _WriteBitmapToTexture(ref texture, bmp);
-                            bmp.Dispose();
-                        }
-                        else if (q.Data is byte[])
-                        {
-                            texture = _CreateAndFillTexture(q.DataSize, (byte[])q.Data);
-                        }
-                        else
+                        if (!(q.Data is SKBitmap) && !(q.Data is byte[]))
                         {
                             throw new ArgumentException("q.Data is of invalid type");
                         }
+
+                        var bmp = q.Data as SKBitmap;
+                        try
+                        {
+                            if (bmp != null)
+                            {
+                                _WriteBitmapToTexture(ref texture, bmp);
+                            }
+                            else
+                            {
+                                texture = _CreateAndFillTexture(q.DataSize, (byte[])q.Data);
+                            }
+                        }
+                        catch (Exception e)
+                        {
+                            CLog.Warning("Failed to upload queued texture: {Message}", CLog.Params(e.Message));
+                            if (texture != null)
+                            {
+                                texture.Dispose();
+                                texture = null;
+                            }
+                        }
+                        finally
+                        {
+                            bmp?.Dispose();
+                        }
                         // ReSharper restore CanBeReplacedWithTryCastAndCheckForNull
 
-                        _MergeTextures(oldTexture, texture);
+                        if (texture != null)
+                        {
+                            _MergeTextures(oldTexture, texture);
+                        }
                     }
                     else
                     {
@@ -1042,6 +1061,11 @@ namespace Vocaluxe.Lib.Draw
             throw new NotSupportedException();
         }
 
+        protected virtual TTextureType _CreateYuvTexture(Size dataSize)
+        {
+            return _CreateTexture(dataSize);
+        }
+
         public void UpdateYuvTexture(ref CTextureRef textureRef, int w, int h, byte[] data, float[] yuvToRgbRows)
         {
             _EnsureMainThread();
@@ -1064,7 +1088,7 @@ namespace Vocaluxe.Lib.Draw
             TTextureType newTexture = null;
             try
             {
-                newTexture = _CreateTexture(size);
+                newTexture = _CreateYuvTexture(size);
                 _WriteYuvDataToTexture(newTexture, data, yuvToRgbRows);
             }
             catch (Exception e)
