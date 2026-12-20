@@ -31,6 +31,7 @@ namespace VocaluxeLib.Menu.SongMenu
         private List<CStatic> _Tiles;
         private List<CText> _Texts;
         private List<CText> _SubTexts;
+        private List<CText> _SortTexts;
         private List<CStatic> _RowBackgrounds;
         private readonly CStatic _CoverBig;
         private readonly CStatic _TextBG;
@@ -54,6 +55,8 @@ namespace VocaluxeLib.Menu.SongMenu
         private readonly CStatic _ScrollBarThumb;
         private CText _ScrollText;
         private CText _ScrollSubText;
+        private CText _ScrollSortText;
+        private ESongSorting _CurrentSorting = CBase.Config.GetSongSorting();
 
         private float _SpaceW;
         private float _SpaceH;
@@ -238,6 +241,7 @@ namespace VocaluxeLib.Menu.SongMenu
             _Tiles = new List<CStatic>();
             _Texts = new List<CText>();
             _SubTexts = new List<CText>();
+            _SortTexts = new List<CText>();
 
             for (var i = 0; i < _ListLength; i++)
             {
@@ -253,10 +257,12 @@ namespace VocaluxeLib.Menu.SongMenu
                 //Create text
                 _Texts.Add(_CreateRowText(1f));
                 _SubTexts.Add(_CreateRowText(0.7f));
+                _SortTexts.Add(_CreateRowSortText());
             }
 
             _ScrollText = _CreateRowText(1f);
             _ScrollSubText = _CreateRowText(0.7f);
+            _ScrollSortText = _CreateRowSortText();
             _ScrollRect = CBase.Settings.GetRenderRect();
 
             _ExpandTimer.Reset();
@@ -267,6 +273,14 @@ namespace VocaluxeLib.Menu.SongMenu
         {
             var color = new SColorF(_Artist.Color.R, _Artist.Color.G, _Artist.Color.B, _Artist.Color.A * alpha);
             var text = new CText(Rect.X, Rect.Y, Rect.Z, _TileH, Rect.W, EAlignment.Left, EStyle.Normal, "Normal", color, "");
+            text.ResizeAlign = EHAlignment.Center;
+            return text;
+        }
+
+        private CText _CreateRowSortText()
+        {
+            var color = new SColorF(_Artist.Color.R, _Artist.Color.G, _Artist.Color.B, _Artist.Color.A * 0.75f);
+            var text = new CText(Rect.Right - 12f, Rect.Y, Rect.Z, _TileH * 0.44f, Rect.W * 0.3f, EAlignment.Right, EStyle.Normal, "Normal", color, "");
             text.ResizeAlign = EHAlignment.Center;
             return text;
         }
@@ -316,9 +330,10 @@ namespace VocaluxeLib.Menu.SongMenu
             return new SRectF(Rect.X, y, Rect.W, _GetRowHeight(index, progress), Rect.Z);
         }
 
-        private void _LayoutRowTexts(CText title, CText artist, SRectF row, int index, bool isInCategory)
+        private void _LayoutRowTexts(CText title, CText artist, CText sortText, SRectF row, int index, bool isInCategory)
         {
             var x = row.X + row.H + _SpaceW;
+            var rightEdge = Rect.Right - 12f;
             var w = Rect.Right - x - 5f;
             var itemCount = isInCategory ? CBase.Songs.GetNumSongsVisible() : CBase.Songs.GetNumCategories();
 
@@ -326,10 +341,31 @@ namespace VocaluxeLib.Menu.SongMenu
             {
                 title.Text = "";
                 artist.Text = "";
+                sortText.Text = "";
                 return;
             }
 
-            title.Font.Style = index == _ExpandedNr ? EStyle.Bold : EStyle.Normal;
+            var isSelectedRow = index == _ExpandedNr;
+            var sortValue = _GetItemSortValue(index, isInCategory, out var accentColor);
+            if (!string.IsNullOrEmpty(sortValue))
+            {
+                var sortH = row.H * 0.44f;
+                var maxSortW = Math.Max(60f, (rightEdge - x) * 0.30f);
+                sortText.Font.Style = isSelectedRow ? EStyle.Bold : EStyle.Normal;
+                sortText.Font.Height = sortH;
+                sortText.Color = accentColor.HasValue
+                    ? new SColorF(accentColor.Value.R, accentColor.Value.G, accentColor.Value.B, isSelectedRow ? 1f : 0.85f)
+                    : new SColorF(_Artist.Color.R, _Artist.Color.G, _Artist.Color.B, _Artist.Color.A * (isSelectedRow ? 0.95f : 0.75f));
+                sortText.MaxRect = new SRectF(rightEdge, row.Y + (row.H - sortH) * 0.5f, maxSortW, sortH, Rect.Z);
+                sortText.Text = sortValue;
+                w = Math.Max(40f, rightEdge - x - sortText.Rect.W - 16f);
+            }
+            else
+            {
+                sortText.Text = "";
+            }
+
+            title.Font.Style = isSelectedRow ? EStyle.Bold : EStyle.Normal;
             title.Font.Height = row.H * 0.56f;
             title.MaxRect = new SRectF(x, row.Y, w, title.Font.Height, Rect.Z);
             title.Text = _GetItemTitle(index, isInCategory);
@@ -337,6 +373,96 @@ namespace VocaluxeLib.Menu.SongMenu
             artist.Font.Height = row.H * 0.42f;
             artist.MaxRect = new SRectF(x, row.Y + row.H * 0.56f, w, artist.Font.Height, Rect.Z);
             artist.Text = _GetItemSubTitle(index, isInCategory);
+        }
+
+        private static string _GetFirstLetter(string value)
+        {
+            return string.IsNullOrEmpty(value) || !char.IsLetter(value, 0) ? "#" : char.ToUpperInvariant(value[0]).ToString();
+        }
+
+        private string _GetItemSortValue(int index, bool isInCategory, out SColorF? accentColor)
+        {
+            accentColor = null;
+            if (!isInCategory || CBase.Songs.GetTabs() != EOffOn.TR_CONFIG_OFF)
+            {
+                return "";
+            }
+
+            var song = CBase.Songs.GetVisibleSong(index);
+            if (song == null)
+            {
+                return "";
+            }
+
+            switch (_CurrentSorting)
+            {
+                case ESongSorting.TR_CONFIG_NONE:
+                    return "";
+                case ESongSorting.TR_CONFIG_FOLDER:
+                    return song.FolderName ?? "";
+                case ESongSorting.TR_CONFIG_ARTIST:
+                case ESongSorting.TR_CONFIG_ARTIST_LETTER:
+                    return _GetFirstLetter(CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON ? song.ArtistSorting : song.Artist);
+                case ESongSorting.TR_CONFIG_TITLE_LETTER:
+                    return _GetFirstLetter(CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON ? song.TitleSorting : song.Title);
+                case ESongSorting.TR_CONFIG_EDITION:
+                    return string.Join(", ", song.Editions);
+                case ESongSorting.TR_CONFIG_GENRE:
+                    return string.Join(", ", song.Genres);
+                case ESongSorting.TR_CONFIG_LANGUAGE:
+                    return string.Join(", ", song.Languages);
+                case ESongSorting.TR_CONFIG_YEAR:
+                case ESongSorting.TR_CONFIG_DECADE:
+                    return song.Year ?? "";
+                case ESongSorting.TR_CONFIG_DATEADDED:
+                    return song.DateAdded.Ticks > 1 ? song.DateAdded.ToString("yyyy-MM-dd") : "-";
+                case ESongSorting.TR_CONFIG_TAGS:
+                    return string.Join(", ", song.Tags);
+                case ESongSorting.TR_CONFIG_NUMPLAYED:
+                    return song.NumPlayed.ToString();
+                case ESongSorting.TR_CONFIG_CREATOR:
+                    return string.Join(", ", song.Creators);
+                case ESongSorting.TR_CONFIG_ENCODING:
+                    return song.Encoding != null ? song.Encoding.WebName : "";
+                case ESongSorting.TR_CONFIG_LASTPLAYED:
+                    return song.LastPlayed.Ticks > 1 ? song.LastPlayed.ToString("yyyy-MM-dd") : "-";
+                case ESongSorting.TR_CONFIG_HIGHSCORE:
+                    return song.HighScore > 0 ? song.HighScore.ToString() : "-";
+                case ESongSorting.TR_CONFIG_DIFFICULTY:
+                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
+                    {
+                        return "-";
+                    }
+
+                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Overall);
+                    return "★ " + song.Difficulty.Overall.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                case ESongSorting.TR_CONFIG_DIFFICULTY_AGILITY:
+                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
+                    {
+                        return "-";
+                    }
+
+                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Agility);
+                    return "★ " + song.Difficulty.Agility.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                case ESongSorting.TR_CONFIG_DIFFICULTY_RANGE:
+                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
+                    {
+                        return "-";
+                    }
+
+                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Range);
+                    return "★ " + song.Difficulty.Range.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                case ESongSorting.TR_CONFIG_DIFFICULTY_PACE:
+                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
+                    {
+                        return "-";
+                    }
+
+                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Pace);
+                    return "★ " + song.Difficulty.Pace.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                default:
+                    return "";
+            }
         }
 
         private void _UpdateRowLayout()
@@ -351,7 +477,7 @@ namespace VocaluxeLib.Menu.SongMenu
                 _Tiles[i].MaxRect = new SRectF(row.X, row.Y, row.H, row.H, row.Z);
                 _RowBackgrounds[i].MaxRect = new SRectF(row.X, row.Y - 4f, row.W, row.H + 8f, row.Z + 0.05f);
                 _RowBackgrounds[i].Color = new SColorF(1f, 1f, 1f, index == _ExpandedNr ? 0.25f : 0f);
-                _LayoutRowTexts(_Texts[i], _SubTexts[i], row, index, isInCategory);
+                _LayoutRowTexts(_Texts[i], _SubTexts[i], _SortTexts[i], row, index, isInCategory);
             }
         }
 
@@ -386,6 +512,7 @@ namespace VocaluxeLib.Menu.SongMenu
 
         public override void Update(SScreenSongOptions songOptions)
         {
+            _CurrentSorting = songOptions.Sorting.SongSorting;
             base.Update(songOptions);
             if (songOptions.Selection.RandomOnly)
             {
@@ -828,6 +955,7 @@ namespace VocaluxeLib.Menu.SongMenu
                 {
                     _Texts[i].Draw();
                     _SubTexts[i].Draw();
+                    _SortTexts[i].Draw();
                 }
             }
 
@@ -892,7 +1020,7 @@ namespace VocaluxeLib.Menu.SongMenu
                 var rect = new SRectF(row.X, row.Y, row.H, row.H, row.Z);
                 _DrawClipped(_GetCoverTexture(index, isInCategory), rect, new SColorF(1f, 1f, 1f, 1f), EAspect.Crop);
 
-                _LayoutRowTexts(_ScrollText, _ScrollSubText, row, index, isInCategory);
+                _LayoutRowTexts(_ScrollText, _ScrollSubText, _ScrollSortText, row, index, isInCategory);
                 var visibleFraction = _GetVisibleFraction(rect);
 
                 _ScrollText.Alpha = visibleFraction;
@@ -900,6 +1028,9 @@ namespace VocaluxeLib.Menu.SongMenu
 
                 _ScrollSubText.Alpha = visibleFraction;
                 _ScrollSubText.Draw();
+
+                _ScrollSortText.Alpha = visibleFraction;
+                _ScrollSortText.Draw();
             }
         }
 
@@ -1094,6 +1225,7 @@ namespace VocaluxeLib.Menu.SongMenu
                     _Tiles[i].Color.A = 0;
                     _Texts[i].Text = "";
                     _SubTexts[i].Text = "";
+                    _SortTexts[i].Text = "";
                 }
             }
 
