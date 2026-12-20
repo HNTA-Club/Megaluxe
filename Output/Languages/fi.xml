@@ -57,6 +57,7 @@
   <string name="TR_CONFIG_LEVEL3">Taso 3</string>
   <string name="TR_CONFIG_LEVEL_MAX">Maks.</string>
   <string name="TR_CONFIG_LIST">Listaus</string>
+  <string name="TR_CONFIG_CLASSIC_LIST">Klassinen listaus</string>
   <string name="TR_CONFIG_DREIDEL">Dreidel</string>
   <string name="TR_CONFIG_TILE_BOARD">Ruudut</string>
   <string name="TR_CONFIG_BOOK">Kirja</string>

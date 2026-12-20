@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Timers;
 using Vocaluxe.Base;
 using Vocaluxe.Base.Web;
@@ -163,7 +164,20 @@ namespace Vocaluxe.Screens
 
         private int _SelectedSongId;
         private int _SelectedCategoryIndex;
+        private static readonly string[] _StaticsInfoPanel =
+        {
+            _StaticInfoYear, _StaticInfoLength, _StaticInfoHighscore, _StaticInfoPlayed, _StaticInfoIcons
+        };
+
+        private static readonly string[] _TextsInfoPanel =
+        {
+            _TextInfoYear, _TextInfoLength, _TextInfoHighscore, _TextInfoPlayed, _TextInfoHighscoreValue, _TextInfoPlayedValue
+        };
+
         private int _InfoSongId = -1;
+        private readonly object _InfoHighscoreLock = new object();
+        private int _PendingHighscoreSongId = -1;
+        private string _PendingHighscoreText;
 
         private ISongMenu _SongMenu;
         private CPlaylist _Playlist;
@@ -1009,7 +1023,9 @@ namespace Vocaluxe.Screens
                     }
                     else if (_Buttons[_ButtonOptionsHighscore].Selected)
                     {
+                        _ToggleSongOptions(ESongOptionsView.None);
                         _ShowHighscore();
+                        return true;
                     }
                     else if (_Sso.Selection.RandomOnly && _Sso.Selection.NumJokers != null)
                     {
@@ -1139,7 +1155,13 @@ namespace Vocaluxe.Screens
             }
 
             int selectedIndex = _SongMenu.GetPreviewSongNr();
-            if (!songFound || (CSongs.IsInCategory && selectedIndex >= 0 && selectedIndex < CSongs.VisibleSongs.Count && !CSongs.VisibleSongs[selectedIndex].Difficulty.IsRankedForSort(CSongs.Sorter.SongSorting)))
+            if (songFound)
+            {
+                // Keep _UpdatePartyModeOptions() from treating the initial -2 != Category
+                // transition as a category change and resetting the restored song selection.
+                _SelectedCategoryIndex = CSongs.Category;
+            }
+            else
             {
                 _SelectFirstRankedSongIfDifficulty();
             }
@@ -1262,12 +1284,12 @@ namespace Vocaluxe.Screens
             }
 
             var visible = song != null && _CurSongOptionsView == ESongOptionsView.None;
-            foreach (var staticName in new[] { _StaticInfoYear, _StaticInfoLength, _StaticInfoHighscore, _StaticInfoPlayed, _StaticInfoIcons })
+            foreach (var staticName in _StaticsInfoPanel)
             {
                 _Statics[staticName].Visible = visible;
             }
 
-            foreach (var textName in new[] { _TextInfoYear, _TextInfoLength, _TextInfoHighscore, _TextInfoPlayed, _TextInfoHighscoreValue, _TextInfoPlayedValue })
+            foreach (var textName in _TextsInfoPanel)
             {
                 _Texts[textName].Visible = visible;
             }
@@ -1278,6 +1300,17 @@ namespace Vocaluxe.Screens
             }
 
             _Texts[_TextInfoPlayedValue].Text = song.NumPlayed.ToString();
+
+            lock (_InfoHighscoreLock)
+            {
+                if (_PendingHighscoreSongId == song.Id && _PendingHighscoreText != null)
+                {
+                    _Texts[_TextInfoHighscoreValue].Text = _PendingHighscoreText;
+                    _PendingHighscoreSongId = -1;
+                    _PendingHighscoreText = null;
+                }
+            }
+
             if (song.Id == _InfoSongId)
             {
                 return;
@@ -1289,19 +1322,48 @@ namespace Vocaluxe.Screens
                 return;
             }
 
-            _InfoSongId = song.Id;
-            var scores = CDataBase.LoadScore(song.Id, EGameMode.TR_GAMEMODE_NORMAL, EHighscoreStyle.TR_CONFIG_HIGHSCORE_LIST_BEST);
-            if (scores == null || scores.Count == 0)
+            var songId = song.Id;
+            _InfoSongId = songId;
+            if (song.HighScore <= 0)
             {
                 _Texts[_TextInfoHighscoreValue].Text = "-";
                 return;
             }
 
-            var best = scores.OrderByDescending(score => score.Score).First();
-            _Texts[_TextInfoHighscoreValue].Text = best.Score + " (" + best.Name + ")";
+            _Texts[_TextInfoHighscoreValue].Text = song.HighScore.ToString();
+            Task.Run(() =>
+            {
+                try
+                {
+                    var scores = CDataBase.LoadScore(songId, EGameMode.TR_GAMEMODE_NORMAL, EHighscoreStyle.TR_CONFIG_HIGHSCORE_LIST_BEST);
+                    if (scores == null || scores.Count == 0)
+                    {
+                        return;
+                    }
+
+                    var best = scores.OrderByDescending(score => score.Score).First();
+                    lock (_InfoHighscoreLock)
+                    {
+                        if (_InfoSongId == songId)
+                        {
+                            _PendingHighscoreSongId = songId;
+                            _PendingHighscoreText = best.Score + " (" + best.Name + ")";
+                        }
+                    }
+                }
+                catch
+                {
+                    // Keep the preloaded numeric highscore text on transient DB errors.
+                }
+            });
         }
         private void _PreloadVisibleCovers()
         {
+            if (CConfig.Config.Theme.CoverLoading == ECoverLoading.TR_CONFIG_COVERLOADING_DYNAMIC)
+            {
+                return;
+            }
+
             if (CSongs.IsInCategory)
             {
                 var coverType = CCover._SongSortingToType(_Sso.Sorting.SongSorting);
@@ -1498,7 +1560,17 @@ namespace Vocaluxe.Screens
 
         private void _ToggleSort(int sortNr)
         {
-            if (CBase.Songs.IsInCategory() && _Sso.Selection.CategoryChangeAllowed)
+            var tabsOffInCategory = CBase.Songs.GetTabs() == EOffOn.TR_CONFIG_OFF && CBase.Songs.IsInCategory();
+            var oldSongId = -1;
+            if (tabsOffInCategory)
+            {
+                var oldPreviewNr = _SongMenu.GetPreviewSongNr();
+                if (oldPreviewNr >= 0 && oldPreviewNr < CSongs.VisibleSongs.Count)
+                {
+                    oldSongId = CSongs.VisibleSongs[oldPreviewNr].Id;
+                }
+            }
+            else if (CBase.Songs.IsInCategory() && _Sso.Selection.CategoryChangeAllowed)
             {
                 CBase.Songs.SetCategory(-1);
             }
@@ -1516,10 +1588,36 @@ namespace Vocaluxe.Screens
             CConfig.Config.Game.SongSorting = CSongs.Sorter.SongSorting;
             CConfig.Config.Game.SongSortingReverse = CSongs.Sorter.ReverseSorting;
             _Sso.Sorting.SongSorting = CSongs.Sorter.SongSorting;
+            _InfoSongId = -1;
 
             _SongMenu.Update(_Sso);
-            _SongMenu.OnShow();
-            _SelectFirstRankedSongIfDifficulty();
+            if (tabsOffInCategory)
+            {
+                var targetIndex = _GetFirstRankedSongIndexIfDifficulty();
+                if (targetIndex < 0)
+                {
+                    targetIndex = 0;
+                }
+
+                // Set target index before OnShow() so OnShow() refreshes the sorted rows without
+                // leaving/re-entering category 0 and issuing two preview loads in the same frame.
+                var prevPreviewNr = _SongMenu.GetPreviewSongNr();
+                _SongMenu.SetSelectedSong(targetIndex);
+                _SongMenu.OnShow();
+                if (prevPreviewNr == targetIndex && targetIndex >= 0 && targetIndex < CSongs.VisibleSongs.Count)
+                {
+                    var newSong = CSongs.VisibleSongs[targetIndex];
+                    if (newSong != null && newSong.Id != oldSongId && CBase.Config.GetAutoplayPreviews() == EOffOn.TR_CONFIG_ON)
+                    {
+                        CBackgroundMusic.LoadPreview(newSong);
+                    }
+                }
+            }
+            else
+            {
+                _SongMenu.OnShow();
+                _SelectFirstRankedSongIfDifficulty();
+            }
 
             string direction = CSongs.Sorter.SortDescending ? " ↓" : " ↑";
             _ShowInfoText(CBase.Language.Translate("TR_SCREENSONG_SORTING").Replace("%s", CBase.Language.Translate(_Sso.Sorting.SongSorting.ToString()) + direction));

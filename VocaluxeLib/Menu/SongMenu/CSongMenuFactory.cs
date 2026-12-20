@@ -29,6 +29,8 @@ namespace VocaluxeLib.Menu.SongMenu
                     return new CSongMenuList(theme, partyModeId);
                 case ESongMenu.TR_CONFIG_TILE_BOARD:
                     return new CSongMenuTileBoard(theme, partyModeId);
+                case ESongMenu.TR_CONFIG_CLASSIC_LIST:
+                    return new CSongMenuClassicList(theme, partyModeId);
             }
 
             throw new ArgumentException("Invalid songmenu type: " + CBase.Config.GetSongMenuType());

@@ -28,6 +28,7 @@ using SkiaSharp;
 using Vocaluxe.Base;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
+using VocaluxeLib.Log;
 
 namespace Vocaluxe.Lib.Draw
 {
@@ -583,8 +584,14 @@ namespace Vocaluxe.Lib.Draw
                             if (q.Data is SKBitmap)
                             {
                                 var bmp = (SKBitmap)q.Data;
-                                UpdateTexture(textureRef, bmp);
-                                bmp.Dispose();
+                                try
+                                {
+                                    UpdateTexture(textureRef, bmp);
+                                }
+                                finally
+                                {
+                                    bmp.Dispose();
+                                }
                             }
                             else if (q.Data is byte[])
                             {
@@ -825,8 +832,17 @@ namespace Vocaluxe.Lib.Draw
         public CTextureRef AddTexture(int w, int h, byte[] data)
         {
             _EnsureMainThread();
-            var texture = _CreateAndFillTexture(new Size(w, h), data);
-            return _GetTextureReference(w, h, texture);
+            try
+            {
+                var texture = _CreateAndFillTexture(new Size(w, h), data);
+                return _GetTextureReference(w, h, texture);
+            }
+            catch (Exception e)
+            {
+                CLog.Warning("Failed to create texture ({Width}x{Height}): {Message}", CLog.Params(w, h, e.Message));
+                var invalidTexture = _CreateTexture(new Size(-1, -1));
+                return _GetTextureReference(w, h, invalidTexture);
+            }
         }
 
         public CTextureRef EnqueueTexture(int w, int h, byte[] data)
@@ -934,18 +950,36 @@ namespace Vocaluxe.Lib.Draw
             var reuseTexture = _IsTextureUsable(texture, dataSize);
             if (reuseTexture && texture.RefCount == 1)
             {
-                texture.DataSize = dataSize;
-                _WriteDataToTexture(texture, data);
+                try
+                {
+                    texture.DataSize = dataSize;
+                    _WriteDataToTexture(texture, data);
+                }
+                catch (Exception e)
+                {
+                    CLog.Warning("Failed to update texture ({Width}x{Height}): {Message}", CLog.Params(dataSize.Width, dataSize.Height, e.Message));
+                }
             }
             else
             {
-                _DisposeTexture(texture);
-                texture = _CreateAndFillTexture(dataSize, data);
-                texture.RefCount = 1;
+                TTextureType newTexture;
+                try
+                {
+                    newTexture = _CreateAndFillTexture(dataSize, data);
+                }
+                catch (Exception e)
+                {
+                    CLog.Warning("Failed to recreate texture ({Width}x{Height}): {Message}", CLog.Params(dataSize.Width, dataSize.Height, e.Message));
+                    return;
+                }
+
+                newTexture.RefCount = 1;
                 lock (_Textures)
                 {
-                    _Textures[textureRef.Id] = texture;
+                    _Textures[textureRef.Id] = newTexture;
                 }
+
+                _DisposeTexture(texture);
             }
         }
 
@@ -961,18 +995,40 @@ namespace Vocaluxe.Lib.Draw
             var reuseTexture = _IsTextureUsable(texture, bmp.GetSize());
             if (reuseTexture && texture.RefCount == 1)
             {
-                _WriteBitmapToTexture(ref texture, bmp);
+                try
+                {
+                    _WriteBitmapToTexture(ref texture, bmp);
+                }
+                catch (Exception e)
+                {
+                    CLog.Warning("Failed to update bitmap texture ({Width}x{Height}): {Message}", CLog.Params(bmp.Width, bmp.Height, e.Message));
+                }
             }
             else
             {
-                _DisposeTexture(texture);
-                texture = null;
-                _WriteBitmapToTexture(ref texture, bmp);
-                texture.RefCount = 1;
+                TTextureType newTexture = null;
+                try
+                {
+                    _WriteBitmapToTexture(ref newTexture, bmp);
+                }
+                catch (Exception e)
+                {
+                    CLog.Warning("Failed to recreate bitmap texture ({Width}x{Height}): {Message}", CLog.Params(bmp.Width, bmp.Height, e.Message));
+                    if (newTexture != null)
+                    {
+                        _DisposeTexture(newTexture);
+                    }
+
+                    return;
+                }
+
+                newTexture.RefCount = 1;
                 lock (_Textures)
                 {
-                    _Textures[textureRef.Id] = texture;
+                    _Textures[textureRef.Id] = newTexture;
                 }
+
+                _DisposeTexture(texture);
             }
         }
 
@@ -993,7 +1049,32 @@ namespace Vocaluxe.Lib.Draw
             TTextureType texture;
             if (_GetTexture(textureRef, out texture) && texture.DataSize.Equals(size) && texture.Size.Equals(size))
             {
-                _WriteYuvDataToTexture(texture, data, yuvToRgbRows);
+                try
+                {
+                    _WriteYuvDataToTexture(texture, data, yuvToRgbRows);
+                }
+                catch (Exception e)
+                {
+                    CLog.Warning("Failed to update YUV texture ({Width}x{Height}): {Message}", CLog.Params(w, h, e.Message));
+                }
+
+                return;
+            }
+
+            TTextureType newTexture = null;
+            try
+            {
+                newTexture = _CreateTexture(size);
+                _WriteYuvDataToTexture(newTexture, data, yuvToRgbRows);
+            }
+            catch (Exception e)
+            {
+                CLog.Warning("Failed to create YUV texture ({Width}x{Height}): {Message}", CLog.Params(w, h, e.Message));
+                if (newTexture != null)
+                {
+                    newTexture.Dispose();
+                }
+
                 return;
             }
 
@@ -1002,9 +1083,7 @@ namespace Vocaluxe.Lib.Draw
                 RemoveTexture(ref textureRef);
             }
 
-            texture = _CreateTexture(size);
-            _WriteYuvDataToTexture(texture, data, yuvToRgbRows);
-            textureRef = _GetTextureReference(size, texture);
+            textureRef = _GetTextureReference(size, newTexture);
         }
 
         public CTextureRef CopyTexture(CTextureRef textureRef)

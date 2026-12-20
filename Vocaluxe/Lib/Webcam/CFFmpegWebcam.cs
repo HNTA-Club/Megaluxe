@@ -54,14 +54,27 @@ namespace Vocaluxe.Lib.Webcam
 
         private readonly List<SWebcamDevice> _Devices = new List<SWebcamDevice>();
         private readonly object _MutexData = new object();
+        private readonly object _LifecycleLock = new object();
+        private readonly AVIOInterruptCB_callback _InterruptCallback;
         private SWebcamConfig _Config;
         private bool _Selected;
         private byte[] _Data;
         private int _Width, _Height;
         private bool _NewFrameAvailable;
         private volatile bool _Paused;
-        private volatile bool _StopRequested;
+        private CancellationTokenSource _SessionCts;
         private Thread _Thread;
+
+        public CFFmpegWebcam()
+        {
+            _InterruptCallback = _OnInterrupt;
+        }
+
+        private int _OnInterrupt(void* opaque)
+        {
+            var cts = Volatile.Read(ref _SessionCts);
+            return cts != null && cts.IsCancellationRequested ? 1 : 0;
+        }
 
         public bool Init()
         {
@@ -225,22 +238,27 @@ namespace Vocaluxe.Lib.Webcam
 
         public void Start()
         {
-            if (!_Selected)
+            lock (_LifecycleLock)
             {
-                return;
+                if (!_Selected)
+                {
+                    return;
+                }
+
+                _Paused = false;
+                if (_Thread != null && _Thread.IsAlive)
+                {
+                    return;
+                }
+
+                // a capture thread that ended (e.g. the camera could not be opened) is started again
+                _SessionCts?.Dispose();
+                var cts = new CancellationTokenSource();
+                _SessionCts = cts;
+                var token = cts.Token;
+                _Thread = new Thread(() => _CaptureLoop(token)) { Name = "Webcam", IsBackground = true };
+                _Thread.Start();
             }
-
-            _Paused = false;
-            if (_Thread != null && _Thread.IsAlive)
-            {
-                return;
-            }
-
-            // a capture thread that ended (e.g. the camera could not be opened) is started again
-
-            _StopRequested = false;
-            _Thread = new Thread(_CaptureLoop) { Name = "Webcam", IsBackground = true };
-            _Thread.Start();
         }
 
         public void Pause()
@@ -250,15 +268,40 @@ namespace Vocaluxe.Lib.Webcam
 
         public void Stop()
         {
-            var thread = _Thread;
-            if (thread == null)
+            Thread thread;
+            CancellationTokenSource cts;
+            lock (_LifecycleLock)
             {
+                thread = _Thread;
+                cts = _SessionCts;
+                if (thread == null)
+                {
+                    return;
+                }
+
+                cts?.Cancel();
+            }
+
+            if (!thread.Join(1000))
+            {
+                // Keep _Thread set while the worker is still unwinding so Start() cannot spawn a second concurrent capture thread.
+                CLog.Warning("Webcam capture thread did not exit promptly after interrupt request");
                 return;
             }
 
-            _StopRequested = true;
-            thread.Join(3000);
-            _Thread = null;
+            lock (_LifecycleLock)
+            {
+                if (_Thread == thread)
+                {
+                    _Thread = null;
+                }
+
+                if (_SessionCts == cts)
+                {
+                    _SessionCts = null;
+                    cts?.Dispose();
+                }
+            }
         }
 
         public bool GetFrame(ref CTextureRef frame)
@@ -321,7 +364,7 @@ namespace Vocaluxe.Lib.Webcam
         }
 
         #region Capture
-        private void _CaptureLoop()
+        private void _CaptureLoop(CancellationToken token)
         {
             AVFormatContext* format = null;
             AVCodecContext* codec = null;
@@ -330,10 +373,14 @@ namespace Vocaluxe.Lib.Webcam
             SwsContext* sws = null;
             try
             {
-                format = _Open(_Config);
-                if (format == null)
+                format = _Open(_Config, token);
+                if (format == null || token.IsCancellationRequested)
                 {
-                    CLog.Error("Could not open the camera {Camera}", new object[] { _Config.MonikerString });
+                    if (!token.IsCancellationRequested)
+                    {
+                        CLog.Error("Could not open the camera {Camera}", new object[] { _Config.MonikerString });
+                    }
+
                     return;
                 }
 
@@ -355,10 +402,15 @@ namespace Vocaluxe.Lib.Webcam
                 frame = ffmpeg.av_frame_alloc();
                 byte[] buffer = null;
 
-                while (!_StopRequested)
+                while (!token.IsCancellationRequested)
                 {
                     if (ffmpeg.av_read_frame(format, packet) < 0)
                     {
+                        if (token.IsCancellationRequested)
+                        {
+                            break;
+                        }
+
                         Thread.Sleep(5);
                         continue;
                     }
@@ -446,7 +498,7 @@ namespace Vocaluxe.Lib.Webcam
         /// <summary>
         ///     Opens the camera with the requested mode; falls back to modes the camera is more likely to support.
         /// </summary>
-        private static AVFormatContext* _Open(SWebcamConfig config)
+        private AVFormatContext* _Open(SWebcamConfig config, CancellationToken token)
         {
             var inputFormat = ffmpeg.av_find_input_format(_InputFormat);
             if (inputFormat == null)
@@ -478,6 +530,11 @@ namespace Vocaluxe.Lib.Webcam
 #endif
             foreach (var (size, framerate, pixelFormat) in attempts)
             {
+                if (token.IsCancellationRequested)
+                {
+                    return null;
+                }
+
                 AVDictionary* options = null;
                 if (size != null)
                 {
@@ -498,10 +555,15 @@ namespace Vocaluxe.Lib.Webcam
                 ffmpeg.av_dict_set(&options, "rtbufsize", "64M", 0);
 #endif
 
-                AVFormatContext* format = null;
+                AVFormatContext* format = ffmpeg.avformat_alloc_context();
+                if (format != null)
+                {
+                    format->interrupt_callback = new AVIOInterruptCB { callback = _InterruptCallback, opaque = null };
+                }
+
                 var result = ffmpeg.avformat_open_input(&format, url, inputFormat, &options);
                 ffmpeg.av_dict_free(&options);
-                if (result >= 0 && ffmpeg.avformat_find_stream_info(format, null) >= 0)
+                if (result >= 0 && !token.IsCancellationRequested && ffmpeg.avformat_find_stream_info(format, null) >= 0)
                 {
                     return format;
                 }

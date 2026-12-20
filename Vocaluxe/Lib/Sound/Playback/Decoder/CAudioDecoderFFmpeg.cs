@@ -144,6 +144,9 @@ namespace Vocaluxe.Lib.Sound.Playback.Decoder
             timeStamp = 0f;
         }
 
-        public void Dispose() { }
+        public void Dispose()
+        {
+            Close();
+        }
     }
 }

@@ -235,14 +235,7 @@ namespace Vocaluxe.Lib.Video.FFmpeg
                 Length = _FormatContext->duration > 0 ? _FormatContext->duration * 1000 / ffmpeg.AV_TIME_BASE / 1000f : 0f;
 
                 var mediaType = _Type == EFFmpegStreamType.Video ? AVMediaType.AVMEDIA_TYPE_VIDEO : AVMediaType.AVMEDIA_TYPE_AUDIO;
-                for (var i = 0; i < _FormatContext->nb_streams; i++)
-                {
-                    if (_FormatContext->streams[i]->codecpar->codec_type == mediaType)
-                    {
-                        _StreamIndex = i;
-                        break;
-                    }
-                }
+                _StreamIndex = ffmpeg.av_find_best_stream(_FormatContext, mediaType, -1, -1, null, 0);
 
                 if (_StreamIndex < 0 || !_OpenCodec())
                 {
@@ -1027,12 +1020,19 @@ namespace Vocaluxe.Lib.Video.FFmpeg
             }
         }
 
+        ~CFFmpegDecoder()
+        {
+            _Free();
+        }
+
         public void Dispose()
         {
             lock (_Lock)
             {
                 _Free();
             }
+
+            GC.SuppressFinalize(this);
         }
     }
 }

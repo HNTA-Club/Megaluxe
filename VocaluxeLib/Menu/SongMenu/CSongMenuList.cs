@@ -535,6 +535,7 @@ namespace VocaluxeLib.Menu.SongMenu
 
             _PreviewSelectedSong();
             _UpdateListIfRequired();
+            _UpdatePreview();
         }
 
         public override bool HandleInput(ref SKeyEvent keyEvent, SScreenSongOptions options)
