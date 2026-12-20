@@ -18,8 +18,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Forms;
 using Vocaluxe.Base;
+using Vocaluxe.Base.Web;
 using VocaluxeLib;
 using VocaluxeLib.Game;
 using VocaluxeLib.Menu;
@@ -180,10 +180,14 @@ namespace Vocaluxe.Screens
 
             var points = CGame.GetPoints();
             if (points == null) return;
-            if (CScreenSong.GetAudioMode() == EAudioMode.TR_AUDIOMODE_KARAOKE) return;
-
             for (var round = 0; round < points.NumRounds; round++)
             {
+                // No points in Karaoke Mode
+                if (CGame.GetAudioMode(round) == EAudioMode.TR_AUDIOMODE_KARAOKE)
+                {
+                    continue;
+                }
+
                 var players = points.GetPlayer(round, CGame.NumPlayers);
                 for (var p = 0; p < players.Length; p++)
                 {
@@ -333,7 +337,10 @@ namespace Vocaluxe.Screens
                 CSound.Close(_HighscoreStream);
                 _HighscoreStream = -1;
             }
-            CParty.LeavingHighscore();
+            if (!CJukebox.ReturnAfterSinging() && !CWebQueue.ReturnAfterSinging())
+            {
+                CParty.LeavingHighscore();
+            }
         }
     }
 }

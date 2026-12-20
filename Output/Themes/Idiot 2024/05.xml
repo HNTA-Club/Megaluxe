@@ -308,6 +308,9 @@
       <B>1.000</B>
       <A>0.900</A>
     </TextPauseColor>
+    <Top1Color><R>1.000</R><G>0.800</G><B>0.000</B><A>0.800</A></Top1Color>
+    <Top2Color><R>0.800</R><G>0.800</G><B>0.800</B><A>0.750</A></Top2Color>
+    <Top3Color><R>0.800</R><G>0.500</G><B>0.300</B><A>0.750</A></Top3Color>
   </Colors>
   <Skins>
     <BG_Default>BG_Default.png</BG_Default>
@@ -394,6 +397,31 @@
     <Warning>Warning.png</Warning>
     <PlayerSelBG>PlayerSelBG.png</PlayerSelBG>
     <CalibrationBG>CalibrationBG.png</CalibrationBG>
+    <ButtonTile>ButtonTile.png</ButtonTile>
+    <ButtonTilePortrait>ButtonTilePortrait.png</ButtonTilePortrait>
+    <CountdownDot>CountdownDot.png</CountdownDot>
+    <InfoBar>InfoBar.png</InfoBar>
+    <InfoTile>InfoTile.png</InfoTile>
+    <LyricsIcon>LyricsIcon.png</LyricsIcon>
+    <NoAvatar>NoAvatar.png</NoAvatar>
+    <OptionsGroupLarge>OptionsGroupLarge.png</OptionsGroupLarge>
+    <OptionsGroupSmall>OptionsGroupSmall.png</OptionsGroupSmall>
+    <OptionsIconGame>OptionsIconGame.png</OptionsIconGame>
+    <OptionsIconGraphics>OptionsIconGraphics.png</OptionsIconGraphics>
+    <OptionsIconLyrics>OptionsIconLyrics.png</OptionsIconLyrics>
+    <OptionsIconServer>OptionsIconServer.png</OptionsIconServer>
+    <OptionsIconSongFolders>OptionsIconSongFolders.png</OptionsIconSongFolders>
+    <OptionsIconSound>OptionsIconSound.png</OptionsIconSound>
+    <OptionsIconTheme>OptionsIconTheme.png</OptionsIconTheme>
+    <OptionsNavBackground>OptionsNavBackground.png</OptionsNavBackground>
+    <OptionsNavSelected>OptionsNavSelected.png</OptionsNavSelected>
+    <OptionsSlideSelected>OptionsSlideSelected.png</OptionsSlideSelected>
+    <PartyModeIcon>PartyModeIcon.png</PartyModeIcon>
+    <PauseButton>PauseButton.png</PauseButton>
+    <QueueRow>QueueRow.png</QueueRow>
+    <ScoreTile>ScoreTile.png</ScoreTile>
+    <ScoreTileSmall>ScoreTileSmall.png</ScoreTileSmall>
+    <RatingPopup>RatingPopUp.png</RatingPopup>
   </Skins>
   <Videos>
     <BG_Video>BG_Video_2.mp4</BG_Video>

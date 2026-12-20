@@ -15,10 +15,12 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
-using System.Drawing;
+using System;
+using SkiaSharp;
 using Vocaluxe.Lib.Webcam;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
+using VocaluxeLib.Log;
 
 namespace Vocaluxe.Base
 {
@@ -33,23 +35,28 @@ namespace Vocaluxe.Base
                 return false;
             }
 
-            switch (CConfig.Config.Video.WebcamLib)
-            {
-                case EWebcamLib.AForgeNet:
-                    _Webcam = new CAForgeNet();
-                    break;
-
-                default:
-                    _Webcam = new CAForgeNet();
-                    break;
-            }
+#if WIN || MAC
+            // DirectShow (Windows) or AVFoundation (macOS) through FFmpeg (libavdevice)
+            _Webcam = new CFFmpegWebcam();
+#else
+            return true;
+#endif
 
             if (!_Webcam.Init())
             {
                 return false;
             }
 
-            _Webcam.Select(CConfig.Config.Video.WebcamConfig.HasValue ? CConfig.Config.Video.WebcamConfig.Value : new SWebcamConfig());
+            try
+            {
+                _Webcam.Select(CConfig.Config.Video.WebcamConfig.HasValue ? CConfig.Config.Video.WebcamConfig.Value : new SWebcamConfig());
+            }
+            catch (Exception e)
+            {
+                CLog.Error(e, "Error selecting the webcam");
+                _Webcam.DeSelect();
+                return true;
+            }
 
             CConfig.Config.Video.WebcamConfig = _Webcam.GetConfig();
             CConfig.SaveConfig();
@@ -72,7 +79,7 @@ namespace Vocaluxe.Base
             return _Webcam != null && _Webcam.GetFrame(ref tex);
         }
 
-        public static Bitmap GetBitmap()
+        public static SKBitmap GetBitmap()
         {
             return _Webcam == null ? null : _Webcam.GetBitmap();
         }

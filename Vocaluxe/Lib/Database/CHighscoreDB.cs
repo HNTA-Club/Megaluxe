@@ -28,6 +28,26 @@ using VocaluxeLib.Log;
 
 namespace Vocaluxe.Lib.Database
 {
+    public struct SDBStatisticsScore
+    {
+        public string Artist;
+        public string Title;
+        public string PlayerName;
+        public int Score;
+        public DateTime Date;
+        public EGameDifficulty Difficulty;
+        public bool Duet;
+    }
+
+    public struct SDBPlayerStatistics
+    {
+        public string PlayerName;
+        public int NumSongs;
+        public int NumDuets;
+        public double AverageScore;
+        public int BestScore;
+    }
+
     public class CHighscoreDB : CDatabaseBase
     {
         private struct SData
@@ -37,6 +57,30 @@ namespace Vocaluxe.Lib.Database
             public string Str1;
             public string Str2;
         }
+
+        private struct SSongInfo
+        {
+            public int Id;
+            public int NumPlayed;
+            public DateTime DateAdded;
+            public DateTime LastPlayed;
+            public int HighScore;
+        }
+
+        private static DateTime _SafeDateTimeFromTicks(long ticks, DateTime fallback, DateTimeKind kind = DateTimeKind.Unspecified)
+        {
+            if (ticks > 0 && ticks <= DateTime.MaxValue.Ticks)
+            {
+                return new DateTime(ticks, kind);
+            }
+
+            return fallback;
+        }
+
+        private readonly object _SongInfoMutex = new object();
+        private Dictionary<(string Title, string Artist), SSongInfo> _SongInfos;
+        private SqliteConnection _SongInfoConnection;
+        private SqliteTransaction _SongInfoTransaction;
 
         public CHighscoreDB(string filePath) : base(filePath) { }
 
@@ -91,8 +135,155 @@ namespace Vocaluxe.Lib.Database
             //Do nothing
         }
 
+        public void BeginSongInfoCache()
+        {
+            lock (_SongInfoMutex)
+            {
+                if (_SongInfos != null)
+                {
+                    return;
+                }
+
+                var connection = new SqliteConnection("Data Source=" + _FilePath);
+                try
+                {
+                    connection.Open();
+
+                    using (var command = new SqliteCommand("CREATE INDEX IF NOT EXISTS IX_Songs_Title_Artist ON Songs (Title, Artist)", connection))
+                    {
+                        command.ExecuteNonQuery();
+                    }
+
+                    var songInfos = new Dictionary<(string Title, string Artist), SSongInfo>();
+                    using (var command = new SqliteCommand(
+                        "SELECT s.id, s.Title, s.Artist, s.NumPlayed, s.DateAdded, COALESCE(sc.HighScore, 0), COALESCE(sc.LastPlayed, 1) " +
+                        "FROM Songs s " +
+                        "LEFT JOIN (SELECT SongID, MAX(Score) AS HighScore, MAX(Date) AS LastPlayed FROM Scores GROUP BY SongID) sc ON sc.SongID = s.id " +
+                        "ORDER BY s.id", connection))
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var title = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                            var artist = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                            var key = (title, artist);
+                            if (songInfos.ContainsKey(key))
+                            {
+                                continue;
+                            }
+
+                            songInfos.Add(key, new SSongInfo
+                            {
+                                Id = reader.GetInt32(0),
+                                NumPlayed = reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
+                                DateAdded = reader.IsDBNull(4) ? DateTime.Today : _SafeDateTimeFromTicks(reader.GetInt64(4), DateTime.Today, DateTimeKind.Local),
+                                HighScore = reader.IsDBNull(5) ? 0 : reader.GetInt32(5),
+                                LastPlayed = reader.IsDBNull(6) ? new DateTime(1) : _SafeDateTimeFromTicks(reader.GetInt64(6), new DateTime(1))
+                            });
+                        }
+                    }
+
+                    _SongInfos = songInfos;
+                    _SongInfoConnection = connection;
+                }
+                catch (Exception e)
+                {
+                    CLog.Error(e, "Error loading song infos from Highscore DB: {ExceptionMessage}", CLog.Params(e.Message));
+                    connection.Dispose();
+                }
+            }
+        }
+
+        public void EndSongInfoCache()
+        {
+            lock (_SongInfoMutex)
+            {
+                if (_SongInfoTransaction != null)
+                {
+                    try
+                    {
+                        _SongInfoTransaction.Commit();
+                    }
+                    catch (Exception e)
+                    {
+                        CLog.Error(e, "Error saving new songs to Highscore DB: {ExceptionMessage}", CLog.Params(e.Message));
+                    }
+
+                    _SongInfoTransaction.Dispose();
+                    _SongInfoTransaction = null;
+                }
+
+                if (_SongInfoConnection != null)
+                {
+                    _SongInfoConnection.Dispose();
+                    _SongInfoConnection = null;
+                }
+
+                _SongInfos = null;
+            }
+        }
+
+        private bool _GetCachedSongInfos(string artist, string title, out int numPlayed, out DateTime dateAdded, out int highscoreId, out DateTime lastPlayed, out int highScore)
+        {
+            var key = (title, artist);
+            if (!_SongInfos.TryGetValue(key, out var info))
+            {
+                if (_SongInfoTransaction == null)
+                {
+                    _SongInfoTransaction = _SongInfoConnection.BeginTransaction();
+                }
+
+                info = new SSongInfo { NumPlayed = 0, DateAdded = DateTime.Now, LastPlayed = new DateTime(1), HighScore = 0 };
+                using (var command = new SqliteCommand())
+                {
+                    command.Connection = _SongInfoConnection;
+                    command.Transaction = _SongInfoTransaction;
+                    command.CommandText = "INSERT INTO Songs (Title, Artist, NumPlayed, DateAdded) VALUES (@title, @artist, @numplayed, @dateadded)";
+                    command.Parameters.AddWithValue("@title", title);
+                    command.Parameters.AddWithValue("@artist", artist);
+                    command.Parameters.AddWithValue("@numplayed", info.NumPlayed);
+                    command.Parameters.AddWithValue("@dateadded", info.DateAdded.Ticks);
+                    command.ExecuteNonQuery();
+
+                    command.CommandText = "SELECT last_insert_rowid()";
+                    command.Parameters.Clear();
+                    info.Id = Convert.ToInt32(command.ExecuteScalar());
+                }
+
+                _SongInfos.Add(key, info);
+            }
+
+            numPlayed = info.NumPlayed;
+            dateAdded = info.DateAdded;
+            highscoreId = info.Id;
+            lastPlayed = info.LastPlayed;
+            highScore = info.HighScore;
+            return true;
+        }
+
         public bool GetDataBaseSongInfos(string artist, string title, out int numPlayed, out DateTime dateAdded, out int highscoreId, out DateTime lastPlayed, out int highScore)
         {
+            lock (_SongInfoMutex)
+            {
+                if (_SongInfos != null)
+                {
+                    try
+                    {
+                        return _GetCachedSongInfos(artist ?? string.Empty, title ?? string.Empty, out numPlayed, out dateAdded, out highscoreId, out lastPlayed, out highScore);
+                    }
+                    catch (Exception e)
+                    {
+                        CLog.Error(e, "Error reading song infos from Highscore DB: {ExceptionMessage}", CLog.Params(e.Message));
+                        numPlayed = 0;
+                        dateAdded = DateTime.Today;
+                        highscoreId = -1;
+                        lastPlayed = new DateTime(1);
+                        highScore = 0;
+                        return false;
+                    }
+                }
+            }
+
             string sArtist;
             string sTitle;
             int songId;
@@ -436,6 +627,111 @@ namespace Vocaluxe.Lib.Database
             return 0;
         }
 
+        private const string _StatisticsScoresQuery = "SELECT so.Artist, so.Title, sc.PlayerName, sc.Score, sc.Date, sc.Difficulty, sc.Duet " +
+                                                      "FROM Scores sc INNER JOIN Songs so ON sc.SongId = so.id ";
+        private const string _RecentScoresQuery = _StatisticsScoresQuery + "ORDER BY sc.Date DESC, sc.id DESC LIMIT @Count";
+        private const string _TopScoresQuery = _StatisticsScoresQuery + "WHERE sc.Difficulty = @Difficulty ORDER BY sc.Score DESC, sc.Date ASC LIMIT @Count";
+
+        public List<SDBStatisticsScore> LoadRecentScores(int count)
+        {
+            return _LoadStatisticsScores(count, null);
+        }
+
+        public List<SDBStatisticsScore> LoadTopScores(EGameDifficulty difficulty, int count)
+        {
+            return _LoadStatisticsScores(count, difficulty);
+        }
+
+        private List<SDBStatisticsScore> _LoadStatisticsScores(int count, EGameDifficulty? difficulty)
+        {
+            var scores = new List<SDBStatisticsScore>();
+            using (var connection = new SqliteConnection())
+            {
+                connection.ConnectionString = "Data Source=" + _FilePath;
+
+                try
+                {
+                    connection.Open();
+                }
+                catch (Exception)
+                {
+                    return scores;
+                }
+
+                using (var command = new SqliteCommand())
+                {
+                    command.Connection = connection;
+                    command.CommandText = difficulty.HasValue ? _TopScoresQuery : _RecentScoresQuery;
+                    command.Parameters.AddWithValue("@Count", count);
+                    if (difficulty.HasValue)
+                    {
+                        command.Parameters.AddWithValue("@Difficulty", (int)difficulty.Value);
+                    }
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            scores.Add(new SDBStatisticsScore
+                            {
+                                Artist = reader.GetString(0),
+                                Title = reader.GetString(1),
+                                PlayerName = reader.GetString(2),
+                                Score = reader.GetInt32(3),
+                                Date = _SafeDateTimeFromTicks(reader.GetInt64(4), DateTime.MinValue, DateTimeKind.Local),
+                                Difficulty = (EGameDifficulty)reader.GetInt32(5),
+                                Duet = reader.GetInt32(6) != 0
+                            });
+                        }
+                    }
+                }
+            }
+
+            return scores;
+        }
+
+        public List<SDBPlayerStatistics> LoadPlayerStatistics()
+        {
+            var players = new List<SDBPlayerStatistics>();
+            using (var connection = new SqliteConnection())
+            {
+                connection.ConnectionString = "Data Source=" + _FilePath;
+
+                try
+                {
+                    connection.Open();
+                }
+                catch (Exception)
+                {
+                    return players;
+                }
+
+                using (var command = new SqliteCommand())
+                {
+                    command.Connection = connection;
+                    command.CommandText = "SELECT PlayerName, COUNT(*), SUM(Duet), AVG(Score), MAX(Score) FROM Scores " +
+                                          "GROUP BY PlayerName ORDER BY COUNT(*) DESC, AVG(Score) DESC";
+
+                    using (var reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            players.Add(new SDBPlayerStatistics
+                            {
+                                PlayerName = reader.GetString(0),
+                                NumSongs = reader.GetInt32(1),
+                                NumDuets = reader.GetInt32(2),
+                                AverageScore = reader.GetDouble(3),
+                                BestScore = reader.GetInt32(4)
+                            });
+                        }
+                    }
+                }
+            }
+
+            return players;
+        }
+
         private void _IncreaseSongCounter(int dataBaseSongId, SqliteCommand command)
         {
             command.CommandText = "UPDATE Songs SET NumPlayed = NumPlayed + 1 WHERE [id] = @id";
@@ -565,14 +861,14 @@ namespace Vocaluxe.Lib.Database
 
                         if (!reader.IsDBNull(3))
                         {
-                            dateAdded = new DateTime(reader.GetInt64(3));
+                            dateAdded = _SafeDateTimeFromTicks(reader.GetInt64(3), DateTime.Today);
                         }
 
                         if (!reader.IsDBNull(4))
                             highScore = reader.GetInt32(4);
 
                         if (!reader.IsDBNull(5))
-                            lastPlayed = new DateTime(reader.GetInt64(5));
+                            lastPlayed = _SafeDateTimeFromTicks(reader.GetInt64(5), new DateTime(1));
 
                         reader.Dispose();
                         return true;

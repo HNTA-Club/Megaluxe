@@ -17,45 +17,47 @@
 
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Windows.Forms;
-using Newtonsoft.Json;
+using System.IO;
+using System.Linq;
 using Vocaluxe.Base;
+using Vocaluxe.Lib;
 using VocaluxeLib.Log;
 
 namespace Vocaluxe.Reporting
 {
-    public partial class CReporter : Form
+    public class CReporter
     {
         // Init string with defaults for the case that loading localizations caused the problem
         private string _TitleText = "We are sorry";
         private string _MessageCrashText =
-            "that Vocaluxe run into an error and crashed.\r\nTo help us fix the problem please send us a report.\r\nEdit the following log before submitting to remove possibly sensitive information.";
+            "that Vocaluxe ran into an error and crashed.\r\nTo help us fix the problem, please report it on GitHub (requires a GitHub account).\r\nOpen the log to check it and remove possibly sensitive information before submitting.";
         private string _MessageNoCrashText =
-            "that you experienced an error.\r\nTo help us fix the problem please send us a report.\r\nEdit the following log before submitting to remove possibly sensitive information.";
-        private string _NoUploadText = "Don\'t upload anything (you can still copy the error message above)";
-        private string _GistAndIssueText = "Upload and open an issue (publicly visible + requires a github account)";
-        private string _GistOnlyText = "Upload and get a link to your report (publicly visible)";
-        private string _SubmitStep0Text = "Submit";
-        private string _SubmitStep1Text = "Uploading";
+            "that you experienced an error.\r\nTo help us fix the problem, please report it on GitHub (requires a GitHub account).\r\nOpen the log to check it and remove possibly sensitive information before submitting.";
+        private string _ReportText = "Open a new issue on GitHub that already contains the end of the log";
+        private string _OpenLogText = "Open the log to check or edit it";
+        private string _CloseText = "Close without reporting (you can still copy the error message above)";
+        private string _ReportButtonText = "Report";
+        private string _OpenLogButtonText = "Open log";
+        private string _CloseButtonText = "Close";
+        private string _AttachLogText =
+            "Your browser will now open a new issue on GitHub.\nIf possible, please attach the file Report.log to the issue (drag and drop it into the text field). The folder with the file will be opened as well:";
         private string _SubmitStep2ExitText = "Exit";
         private string _SubmitStep2ContinueText = "Continue";
-        private string _SubmitedMessageText = "The link to your report:";
-        private string _LogUploadErrorText = "Error uploading the log.";
         private string _LastErrorTitleText = "Last error";
         private string _LastErrorNa = "Not available";
-        private string _IssueTemplate = "Describe your issue here.\n\n### Steps to reproduce\nTell us how to reproduce this issue.\n\n### Vocaluxe version and logfile\n{0}\n{1}";
+        private string _IssueTemplate =
+            "Describe your issue here.\n\n### Steps to reproduce\nTell us how to reproduce this issue.\n\n### Vocaluxe version\n{0}\n\n### Last error\n```\n{1}\n```\n\n### End of the log\n```\n{2}\n```\n\n### Log file\nIf possible, please attach the file Report.log from the Vocaluxe logs folder here.";
 
-        private int _Step = 0;
         private readonly bool _Crash;
         private readonly string _VocaluxeVersionTag;
         private readonly bool _ShowContinue;
+        private string _LastError;
+        private string _LogFile;
+        private string _Log;
 
-        private static readonly HttpClient _Client = new HttpClient();
-        private static readonly Regex _GetGistUrlRegex = new Regex("\"html_url\": *\"([^\"]+)\"");
+        private const string _NewIssueUrl = "https://github.com/HNTA-Club/Megaluxe/issues/new?body=";
+        private const int _MaxIssueUrlLength = 6000;
+        private const int _MaxIssueErrorLength = 1000;
 
         public static ShowReporterDelegate ShowReporterFunc
         {
@@ -72,10 +74,7 @@ namespace Vocaluxe.Reporting
         /// <param name="lastError">The last error message.</param>
         private static void _ShowReporter(bool crash, bool showContinue, string vocaluxeVersionTag, string log, string lastError)
         {
-            using (var reporter = new CReporter(crash, showContinue, vocaluxeVersionTag, log, lastError))
-            {
-                reporter.ShowDialog();
-            }
+            new CReporter(crash, showContinue, vocaluxeVersionTag, log, lastError)._Show();
         }
 
         /// <summary>
@@ -88,7 +87,6 @@ namespace Vocaluxe.Reporting
         /// <param name="lastError">The last error message.</param>
         public CReporter(bool crash, bool showContinue, string vocaluxeVersionTag, string log, string lastError)
         {
-            InitializeComponent();
             _Crash = crash;
             _ShowContinue = showContinue;
             _VocaluxeVersionTag = vocaluxeVersionTag;
@@ -108,18 +106,18 @@ namespace Vocaluxe.Reporting
                 _TitleText = CLanguage.Translate("TR_REPORTER_TITLE_TEXT");
                 _MessageCrashText = CLanguage.Translate("TR_REPORTER_MESSAGE_CRASH_TEXT").Replace("\\n", "\n").Replace("\\r", "\r");
                 _MessageNoCrashText = CLanguage.Translate("TR_REPORTER_MESSAGE_NO_CRASH_TEXT").Replace("\\n", "\n").Replace("\\r", "\r");
-                _NoUploadText = CLanguage.Translate("TR_REPORTER_NO_UPLOAD_TEXT");
-                _GistAndIssueText = CLanguage.Translate("TR_REPORTER_GIST_AND_ISSUE_TEXT");
-                _GistOnlyText = CLanguage.Translate("TR_REPORTER_GIST_ONLY_TEXT");
-                _SubmitStep0Text = CLanguage.Translate("TR_REPORTER_SUBMIT_STEP0_TEXT");
-                _SubmitStep1Text = CLanguage.Translate("TR_REPORTER_SUBMIT_STEP1_TEXT");
+                _ReportText = CLanguage.Translate("TR_REPORTER_REPORT_TEXT");
+                _OpenLogText = CLanguage.Translate("TR_REPORTER_OPEN_LOG_TEXT");
+                _CloseText = CLanguage.Translate("TR_REPORTER_CLOSE_TEXT");
+                _ReportButtonText = CLanguage.Translate("TR_REPORTER_REPORT_BUTTON");
+                _OpenLogButtonText = CLanguage.Translate("TR_REPORTER_OPEN_LOG_BUTTON");
+                _CloseButtonText = CLanguage.Translate("TR_REPORTER_CLOSE_BUTTON");
+                _AttachLogText = CLanguage.Translate("TR_REPORTER_ATTACH_LOG_TEXT").Replace("\\n", "\n");
                 _SubmitStep2ExitText = CLanguage.Translate("TR_REPORTER_SUBMIT_STEP2_EXIT_TEXT");
                 _SubmitStep2ContinueText = CLanguage.Translate("TR_REPORTER_SUBMIT_STEP2_CONTINUE_TEXT");
-                _SubmitedMessageText = CLanguage.Translate("TR_REPORTER_SUBMITED_MESSAGE_TEXT");
-                _LogUploadErrorText = CLanguage.Translate("TR_REPORTER_LOGUPLOAD_ERROR_TEXT");
                 _LastErrorTitleText = CLanguage.Translate("TR_REPORTER_LAST_ERROR_TITLE_TEXT");
                 _LastErrorNa = CLanguage.Translate("TR_REPORTER_LAST_ERROR_NA");
-                _IssueTemplate = CLanguage.Translate("TR_REPORTER_ISSUE_TEMPLATE").Replace("\\n", "\n").Replace("\\r", "\r");
+                _IssueTemplate = CLanguage.Translate("TR_REPORTER_ISSUE_BODY").Replace("\\n", "\n").Replace("\\r", "\r");
             }
             catch (Exception e)
             {
@@ -128,199 +126,90 @@ namespace Vocaluxe.Reporting
 #endif
             }
 
-            _Client.DefaultRequestHeaders.Add("accept", "application/json");
-            _Client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.1; Trident/6.0)");
-
-            this.TitleLabel.Text = _TitleText;
-            this.MessageText.Text = _Crash ? _MessageCrashText : _MessageNoCrashText;
-            this.NoUploadSelect.Text = _NoUploadText;
-            this.GistAndIssueSelect.Text = _GistAndIssueText;
-            this.GistOnlySelect.Text = _GistOnlyText;
-            this.SubmitButton.Text = _SubmitStep0Text;
-            this.SubmitedTitleLabel.Text = _SubmitedMessageText;
-            this.LastErrorTitleLabel.Text = _LastErrorTitleText;
-            this.LastErrorBox.Text = string.IsNullOrWhiteSpace(lastError) ? _LastErrorNa : lastError;
-            this.LogBox.Text = log.Replace("\n", "\r\n");
-            this.LogBox.SelectionStart = 0;
-        }
-
-        private async void Submit_Click(object sender, EventArgs e)
-        {
-            switch (_Step)
-            {
-                case 0:
-                    if (this.NoUploadSelect.Checked)
-                    {
-                        this.Close();
-                    }
-                    else
-                    {
-                        _Step = 1;
-                        this.SubmitButton.Text = _SubmitStep1Text;
-                        this.SubmitButton.Enabled = false;
-                        this.NoUploadSelect.Visible = false;
-                        this.GistAndIssueSelect.Visible = false;
-                        this.GistOnlySelect.Visible = false;
-                        this.LogBox.Enabled = false;
-                        this.LastErrorBox.Enabled = false;
-
-                        if (this.GistOnlySelect.Checked)
-                        {
-                            await Task.Run(() => _StartGistUpload(this.LogBox.Text, this.LastErrorBox.Text));
-                        }
-                        else if (this.GistAndIssueSelect.Checked)
-                        {
-                            await Task.Run(() => _StartIssueUpload(this.LogBox.Text, this.LastErrorBox.Text));
-                        }
-                        else
-                        {
-                            _Step = 0;
-                            this.SubmitButton.Text = _SubmitStep0Text;
-                            this.SubmitButton.Enabled = true;
-                            this.NoUploadSelect.Visible = true;
-                            this.GistAndIssueSelect.Visible = true;
-                            this.GistOnlySelect.Visible = true;
-                            this.LogBox.Enabled = true;
-                            this.LastErrorBox.Enabled = false;
-                        }
-                    }
-
-                    break;
-                case 2:
-                    this.Close();
-                    break;
-            }
-        }
-
-        private void NoUpload_CheckedChanged(object sender, EventArgs e)
-        {
-            this.SubmitButton.Text = this.NoUploadSelect.Checked ? _ShowContinue ? _SubmitStep2ContinueText : _SubmitStep2ExitText : _SubmitStep0Text;
-        }
-
-        /// <summary>
-        /// Updates the gui after the upload finished.
-        /// </summary>
-        /// <param name="url">Url to show, if null or empty an error message is shown.</param>
-        private void _UploadFinished(string url)
-        {
-            if (this.InvokeRequired)
-            {
-                this.Invoke(new MethodInvoker(() => { _UploadFinished(url); }));
-            }
-            else
-            {
-                _Step = 2;
-                this.SubmitButton.Text = _ShowContinue ? _SubmitStep2ContinueText : _SubmitStep2ExitText;
-                this.SubmitButton.Enabled = true;
-                this.SubmitedTitleLabel.Visible = true;
-                this.Url.Text = string.IsNullOrWhiteSpace(url) ? _LogUploadErrorText : url;
-                this.Url.Visible = true;
-                this.Url.SelectAll();
-                this.Url.Focus();
-            }
-        }
-
-        /// <summary>
-        /// Upload a log to gist and updates the gui.
-        /// </summary>
-        /// <param name="log">The log to upload.</param>
-        /// <param name="lastError">The error message displayed to the user (if available).</param>
-        private async void _StartGistUpload(string log, string lastError = "not available")
-        {
-            // Upload log to github gist and show the link
-            _UploadFinished(await _UploadLogToGist(log, lastError));
-        }
-
-        /// <summary>
-        /// Upload a log to gist, opens an issue template on github and updates the gui.
-        /// </summary>
-        /// <param name="log">The log to upload.</param>
-        /// <param name="lastError">The error message displayed to the user (if available).</param>
-        private async void _StartIssueUpload(string log, string lastError = "not available")
-        {
-            // Upload log to github gist
-            var gistUrl = await _UploadLogToGist(log, lastError);
-
-            // Build issue body
-            var template = string.Format(_IssueTemplate, _VocaluxeVersionTag, gistUrl);
-
-            // Build url for github issue template
-            var issueUrl = $"https://github.com/Vocaluxe/Vocaluxe/issues/new?title=Give%20me%20a%20meaningful%20title&body={Uri.EscapeDataString(template)}";
-
-            // Show the link
-            _UploadFinished(issueUrl);
-
-            // Start the browser with the issue template url
-            System.Diagnostics.Process.Start(issueUrl);
-        }
-
-        /// <summary>
-        /// Uploads a log to a new anonymous gist.
-        /// </summary>
-        /// <param name="log">The log that should be uploaded.</param>
-        /// <param name="lastError">The error message displayed to the user (if available).</param>
-        /// <returns>The link to the uploaded file.</returns>
-        private async Task<string> _UploadLogToGist(string log, string lastError = "not available")
-        {
-            var json = JsonConvert.SerializeObject(new CGistCreateData
-            {
-                Description = $"An {(_Crash ? "crash" : "error")} log submission for {_VocaluxeVersionTag}",
-                Public = false,
-                Files = new Dictionary<string, CGistFileData>
-                {
-                    {
-                        "Vocaluxe.log",
-                        new CGistFileData
-                        {
-                            Content = log
-                        }
-                    },
-                    {
-                        "LastError.txt",
-                        new CGistFileData
-                        {
-                            Content = lastError
-                        }
-                    }
-                }
-            });
-
-            var content = new StringContent(json, Encoding.UTF8, "application/json");
-            var responseString = "";
+            _LastError = string.IsNullOrWhiteSpace(lastError) ? _LastErrorNa : lastError;
+            _Log = log ?? "";
+            _LogFile = Path.Combine(CSettings.DataFolder, CSettings.FolderNameLogs, "Report.log");
             try
             {
-                var response = await _Client.PostAsync("https://api.github.com/gists", content);
-
-                responseString = await response.Content.ReadAsStringAsync();
+                File.WriteAllText(_LogFile, log.Replace("\n", Environment.NewLine));
             }
-            catch (HttpRequestException e)
+            catch (Exception e)
             {
-                CLog.Error(e, "Couldn't upload log", show: true, propertyValues: CLog.Params(json));
+                _LogFile = null;
+                CLog.Error(e, "Couldn't write the report log");
+            }
+        }
+
+        private void _Show()
+        {
+            const int report = 0;
+            const int openLog = 1;
+            const int close = 2;
+            var options = new List<int> { report };
+            if (_LogFile != null)
+            {
+                options.Add(openLog);
             }
 
-            return _GetGistUrlRegex.Match(responseString)?.Groups[1]?.Value ?? "";
+            options.Add(close);
+            var buttonTexts = new[] { _ReportButtonText, _OpenLogButtonText, _CloseButtonText };
+            var descriptions = new[] { _ReportText, _OpenLogText, _CloseText };
+
+            var message = (_Crash ? _MessageCrashText : _MessageNoCrashText).Replace("\r\n", "\n") + "\n\n" + _LastErrorTitleText + ":\n" + _LastError + "\n";
+            foreach (var option in options)
+            {
+                message += "\n" + buttonTexts[option] + ": " + descriptions[option];
+            }
+
+            while (true)
+            {
+                var selected = CSdl.ShowMessage(_TitleText, message, true, options.Select(option => buttonTexts[option]).ToArray());
+                if (selected < 0 || options[selected] == close)
+                {
+                    return;
+                }
+
+                if (options[selected] == openLog)
+                {
+                    CSdl.OpenUrl(new Uri(_LogFile).AbsoluteUri);
+                    continue;
+                }
+
+                _StartIssue();
+                return;
+            }
         }
 
-        /// <summary>
-        /// Helper class for gist creation.
-        /// </summary>
-        private class CGistCreateData
+        private void _StartIssue()
         {
-            [JsonProperty("description")]
-            public string Description { get; set; }
-            [JsonProperty("public")]
-            public bool Public { get; set; }
-            [JsonProperty("files")]
-            public Dictionary<string, CGistFileData> Files { get; set; }
+            var lastError = _LastError.Length > _MaxIssueErrorLength ? _LastError.Substring(0, _MaxIssueErrorLength) + "…" : _LastError;
+            var lines = _Log.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Trim().Length > 0 && !line.StartsWith("{")).ToList();
+            var tail = new List<string>();
+            var url = _GetIssueUrl(lastError, tail);
+            for (var i = lines.Count - 1; i >= 0; i--)
+            {
+                tail.Insert(0, lines[i]);
+                var longerUrl = _GetIssueUrl(lastError, tail);
+                if (longerUrl.Length > _MaxIssueUrlLength)
+                {
+                    break;
+                }
+
+                url = longerUrl;
+            }
+
+            if (_LogFile != null)
+            {
+                CSdl.ShowMessage(_TitleText, _AttachLogText + "\n" + _LogFile, false, _ShowContinue ? _SubmitStep2ContinueText : _SubmitStep2ExitText);
+                CSdl.OpenUrl(new Uri(Path.GetDirectoryName(_LogFile) + Path.DirectorySeparatorChar).AbsoluteUri);
+            }
+
+            CSdl.OpenUrl(url);
         }
 
-        /// <summary>
-        /// Helper class for gist creation.
-        /// </summary>
-        private class CGistFileData
+        private string _GetIssueUrl(string lastError, IEnumerable<string> logTail)
         {
-            [JsonProperty("content")]
-            public string Content { get; set; }
+            return _NewIssueUrl + Uri.EscapeDataString(string.Format(_IssueTemplate, _VocaluxeVersionTag, lastError, string.Join("\n", logTail)));
         }
     }
 }

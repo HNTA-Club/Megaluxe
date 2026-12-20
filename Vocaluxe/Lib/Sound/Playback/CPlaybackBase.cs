@@ -160,7 +160,7 @@ namespace Vocaluxe.Lib.Sound.Playback
                 return -1;
             }
 
-            var stream = _CreateStream(_NextId++, medium, loop, effect);
+            var stream = _CreateStream(Interlocked.Increment(ref _NextId) - 1, medium, loop, effect);
 
             if (stream.Open(prescan))
             {
@@ -273,6 +273,22 @@ namespace Vocaluxe.Lib.Sound.Playback
                 {
                     _Streams[_GetStreamIndex(streamId)].Volume = volumeF;
                     _Streams[_GetStreamIndex(streamId)].CancelFading();
+                }
+            }
+        }
+
+        public void SetLoop(int streamId, bool loop)
+        {
+            if (!_Initialized)
+            {
+                return;
+            }
+
+            lock (_Streams)
+            {
+                if (_StreamExists(streamId))
+                {
+                    _Streams[_GetStreamIndex(streamId)].Loop = loop;
                 }
             }
         }

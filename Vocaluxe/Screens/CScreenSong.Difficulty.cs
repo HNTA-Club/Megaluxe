@@ -113,10 +113,10 @@ namespace Vocaluxe.Screens
         ///     If sorting by difficulty ascending, snaps the cursor to the first ranked song (> 1.0f).
         ///     Unranked placeholder songs (1.0f) remain before it in the list and can still be accessed by scrolling up.
         /// </summary>
-        private void _SelectFirstRankedSongIfDifficulty()
+        private int _GetFirstRankedSongIndexIfDifficulty()
         {
-            if (!CSongs.IsInCategory || CSongs.VisibleSongs == null || CSongs.VisibleSongs.Count == 0 || _SongMenu == null)
-                return;
+            if (!CSongs.IsInCategory || CSongs.VisibleSongs == null || CSongs.VisibleSongs.Count == 0)
+                return -1;
 
             ESongSorting sorting = CSongs.Sorter.SongSorting;
             bool isDifficultySort = sorting == ESongSorting.TR_CONFIG_DIFFICULTY ||
@@ -125,16 +125,29 @@ namespace Vocaluxe.Screens
                                     sorting == ESongSorting.TR_CONFIG_DIFFICULTY_PACE;
 
             if (!isDifficultySort || CSongs.Sorter.SortDescending)
-                return;
+                return -1;
 
             for (int i = 0; i < CSongs.VisibleSongs.Count; i++)
             {
                 CSong song = CSongs.VisibleSongs[i];
                 if (song != null && song.Difficulty.IsRankedForSort(sorting))
                 {
-                    _SongMenu.SetSelectedSong(i);
-                    break;
+                    return i;
                 }
+            }
+
+            return -1;
+        }
+
+        private void _SelectFirstRankedSongIfDifficulty()
+        {
+            if (_SongMenu == null)
+                return;
+
+            int index = _GetFirstRankedSongIndexIfDifficulty();
+            if (index >= 0)
+            {
+                _SongMenu.SetSelectedSong(index);
             }
         }
     }

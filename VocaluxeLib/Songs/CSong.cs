@@ -20,6 +20,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using VocaluxeLib.Draw;
 using VocaluxeLib.Log;
 
@@ -44,11 +46,11 @@ namespace VocaluxeLib.Songs
         Title = 1,
         Artist = 2,
         MP3 = 4,
-        Instrumental = 5,
-        Vocals = 6,
         Bpm = 8,
         MedleyStartBeat = 16,
-        MedleyEndBeat = 32
+        MedleyEndBeat = 32,
+        Instrumental = 64,
+        Vocals = 128
     }
 
     public enum EDataSource
@@ -81,7 +83,16 @@ namespace VocaluxeLib.Songs
 
     public partial class CSong
     {
-        private CTextureRef _CoverTextureSmall;
+        private static readonly SemaphoreSlim _CoverLoadSemaphore = new SemaphoreSlim(2, 2);
+        public static int MaxLoadedSmallCovers { get; set; } = 250;
+        private static readonly object _LoadedCoversLock = new object();
+        private static readonly HashSet<CSong> _LoadedCovers = new HashSet<CSong>();
+        private volatile CTextureRef _CoverTextureSmall;
+        private readonly object _CoverLock = new object();
+        private long _CoverLastUsedTick;
+        private bool _CoverOwnedBySong;
+        private int _CoverLoadingStarted;
+        private int _CoverLoadFailures;
         private CTextureRef _CoverTextureBig;
 
         public SMedley Medley;
@@ -91,7 +102,7 @@ namespace VocaluxeLib.Songs
 
         public SShortEnd ShortEnd;
 
-        public Encoding Encoding = Encoding.Default;
+        public Encoding Encoding = CEncoding.Locale;
         public bool ManualEncoding;
         public string Folder = string.Empty;
         public string FolderName = string.Empty;
@@ -118,13 +129,58 @@ namespace VocaluxeLib.Songs
                     LoadSmallCover();
                 }
 
-                return _CoverTextureSmall;
+                var cover = _CoverTextureSmall;
+                if (cover != null)
+                {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                }
+
+                return cover;
+            }
+        }
+
+        public CTextureRef CoverTextureSmallNoWait
+        {
+            get
+            {
+                var cover = _CoverTextureSmall;
+                if (cover != null)
+                {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                    return cover;
+                }
+
+                if (Interlocked.Exchange(ref _CoverLoadingStarted, 1) == 0)
+                {
+                    Task.Run(() =>
+                    {
+                        _CoverLoadSemaphore.Wait();
+                        try
+                        {
+                            LoadSmallCover();
+                        }
+                        catch (Exception e)
+                        {
+                            CLog.Error(e, "Error loading cover for {SongFileName}: {ExceptionMessage}", CLog.Params(FileName, e.Message));
+                            if (Interlocked.Increment(ref _CoverLoadFailures) < 2)
+                            {
+                                Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                            }
+                        }
+                        finally
+                        {
+                            _CoverLoadSemaphore.Release();
+                        }
+                    });
+                }
+
+                return CBase.Cover.GetNoCover();
             }
         }
 
         public CTextureRef CoverTextureBig
         {
-            get => _CoverTextureBig ?? _CoverTextureSmall;
+            get => _CoverTextureBig ?? CoverTextureSmallNoWait;
         }
 
         public string Title = string.Empty;
@@ -348,20 +404,105 @@ namespace VocaluxeLib.Songs
 
         public void LoadSmallCover()
         {
-            if (_CoverTextureSmall != null)
+            var loadedSongOwned = false;
+            lock (_CoverLock)
             {
-                return;
-            }
-
-            if (Cover != "")
-            {
-                if (CBase.DataBase.GetCover(Path.Combine(Folder, Cover), ref _CoverTextureSmall, CBase.Config.GetCoverSize()))
+                if (_CoverTextureSmall != null)
                 {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
                     return;
+                }
+
+                CTextureRef cover = null;
+                if (Cover != "" && CBase.DataBase.GetCover(Path.Combine(Folder, Cover), ref cover, CBase.Config.GetCoverSize()))
+                {
+                    _CoverTextureSmall = cover;
+                    _CoverOwnedBySong = true;
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                    loadedSongOwned = true;
+                }
+                else
+                {
+                    _CoverTextureSmall = CBase.Cover.GenerateCover(Title, ECoverGeneratorType.Song, null);
+                    _CoverOwnedBySong = false;
                 }
             }
 
-            _CoverTextureSmall = CBase.Cover.GenerateCover(Title, ECoverGeneratorType.Song, null);
+            if (loadedSongOwned)
+            {
+                _RegisterAndTrimLoadedCovers(this);
+            }
+        }
+
+        public static void ClearLoadedCoverCache()
+        {
+            lock (_LoadedCoversLock)
+            {
+                _LoadedCovers.Clear();
+            }
+        }
+
+        private static void _RegisterAndTrimLoadedCovers(CSong loadedSong)
+        {
+            List<CSong> toEvict = null;
+            lock (_LoadedCoversLock)
+            {
+                _LoadedCovers.Add(loadedSong);
+                var maxCovers = MaxLoadedSmallCovers;
+                if (maxCovers > 0 && _LoadedCovers.Count > maxCovers)
+                {
+                    var target = Math.Max(1, maxCovers - Math.Max(16, maxCovers / 8));
+                    var count = _LoadedCovers.Count - target;
+                    toEvict = _LoadedCovers
+                        .Where(s => !ReferenceEquals(s, loadedSong))
+                        .OrderBy(s => Volatile.Read(ref s._CoverLastUsedTick))
+                        .Take(count)
+                        .ToList();
+                    foreach (var victim in toEvict)
+                    {
+                        _LoadedCovers.Remove(victim);
+                    }
+                }
+            }
+
+            if (toEvict != null)
+            {
+                foreach (var victim in toEvict)
+                {
+                    victim._UnloadSmallCoverIfStale();
+                }
+            }
+        }
+
+        private void _UnloadSmallCoverIfStale()
+        {
+            if (Environment.TickCount64 - Volatile.Read(ref _CoverLastUsedTick) < 1000)
+            {
+                lock (_LoadedCoversLock)
+                {
+                    _LoadedCovers.Add(this);
+                }
+
+                return;
+            }
+
+            CTextureRef toRemove = null;
+            lock (_CoverLock)
+            {
+                if (_CoverOwnedBySong && _CoverTextureSmall != null)
+                {
+                    toRemove = _CoverTextureSmall;
+                    _CoverTextureSmall = null;
+                    _CoverOwnedBySong = false;
+                    Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                    Interlocked.Exchange(ref _CoverLoadFailures, 0);
+                }
+            }
+
+            if (toRemove != null)
+            {
+                CBase.Drawing?.RemoveTexture(ref toRemove);
+            }
         }
 
         private void _CheckFiles()
@@ -503,7 +644,7 @@ namespace VocaluxeLib.Songs
                 Medley.StartBeat = voice.Lines[series[longest].Start].FirstNoteBeat;
                 Medley.EndBeat = voice.Lines[series[longest].End].LastNoteBeat;
 
-                var foundEnd = CBase.Game.GetTimeFromBeats(Medley.EndBeat, Bpm) - CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm) < CBase.Settings.GetMedleyMinDuration();
+                var foundEnd = CBase.Game.GetTimeFromBeats(Medley.EndBeat, Bpm) - CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm) >= CBase.Settings.GetMedleyMinDuration();
 
                 // set end if duration < MedleyMinDuration
 
@@ -511,7 +652,7 @@ namespace VocaluxeLib.Songs
                 {
                     for (var i = series[longest].End + 1; i < voice.NumLines - 1; i++)
                     {
-                        if (CBase.Game.GetTimeFromBeats(voice.Lines[i].LastNoteBeat, Bpm) - CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm) <
+                        if (CBase.Game.GetTimeFromBeats(voice.Lines[i].LastNoteBeat, Bpm) - CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm) >=
                             CBase.Settings.GetMedleyMinDuration())
                         {
                             foundEnd = true;
@@ -539,7 +680,7 @@ namespace VocaluxeLib.Songs
 
             if (Medley.Source != EDataSource.None)
             {
-                Preview.StartTime = CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm);
+                Preview.StartTime = CBase.Game.GetTimeFromBeats(Medley.StartBeat, Bpm) + Gap;
                 Preview.Source = EDataSource.Calculated;
             }
         }

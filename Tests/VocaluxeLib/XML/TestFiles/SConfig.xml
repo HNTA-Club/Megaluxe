@@ -66,11 +66,13 @@
     <SongFolder>D:\Vocaluxe\Songs</SongFolder>
     <SongMenu>TR_CONFIG_TILE_BOARD</SongMenu>
     <SongSorting>TR_CONFIG_ARTIST</SongSorting>
+    <SongSortingReverse>False</SongSortingReverse>
     <IgnoreArticles>TR_CONFIG_ON</IgnoreArticles>
     <TimerMode>TR_CONFIG_TIMERMODE_REMAINING</TimerMode>
     <NumPlayers>2</NumPlayers>
     <Tabs>TR_CONFIG_OFF</Tabs>
     <AutoplayPreviews>TR_CONFIG_OFF</AutoplayPreviews>
+    <TileCaption>TR_CONFIG_ON</TileCaption>
     <AutoplayPreviewDelay>500</AutoplayPreviewDelay>
     <LyricsPosition>TR_CONFIG_LYRICSPOSITION_BOTTOM</LyricsPosition>
     <MinLineBreakTime>0.1</MinLineBreakTime>
@@ -90,7 +92,11 @@
     <VideoPreview>TR_CONFIG_ON</VideoPreview>
     <VideosInSongs>TR_CONFIG_ON</VideosInSongs>
     <VideosToBackground>TR_CONFIG_OFF</VideosToBackground>
-    <WebcamLib>AForgeNet</WebcamLib>
+    <HardwareDecoding>TR_CONFIG_ON</HardwareDecoding>
+    <GpuColorConversion>TR_CONFIG_ON</GpuColorConversion>
+    <DecoderThreads>0</DecoderThreads>
+    <VideoDownscaleResolution>TR_CONFIG_SCALING_DISABLED</VideoDownscaleResolution>
+    <WebcamLib>FFmpeg</WebcamLib>
     <WebcamConfig />
   </Video>
   <Record>
@@ -129,6 +135,7 @@
   <Server>
     <ServerActive>TR_CONFIG_OFF</ServerActive>
     <ServerEncryption>TR_CONFIG_OFF</ServerEncryption>
+    <ShowQueueInMainMenu>TR_CONFIG_ON</ShowQueueInMainMenu>
     <ServerPort>3000</ServerPort>
     <SongCountCoverThreshold>70</SongCountCoverThreshold>
   </Server>

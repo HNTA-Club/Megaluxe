@@ -91,7 +91,7 @@ namespace VocaluxeLib.Songs
 
                 if (!useSetEncoding)
                 {
-                    _Song.Encoding = CEncoding.DetectFileEncoding(filePath, System.Text.Encoding.Default);
+                    _Song.Encoding = CEncoding.DetectFileEncoding(filePath, CEncoding.Locale);
                 }
 
                 _Song.Languages.Clear();
@@ -526,7 +526,7 @@ namespace VocaluxeLib.Songs
                     if (_Song.Preview.Source == EDataSource.None)
                     {
                         //PreviewStart is not set or <=0
-                        _Song.Preview.StartTime = (headerFlags & EHeaderFlags.MedleyStartBeat) != 0 ? CBase.Game.GetTimeFromBeats(_Song.Medley.StartBeat, _Song.Bpm) : 0f;
+                        _Song.Preview.StartTime = (headerFlags & EHeaderFlags.MedleyStartBeat) != 0 ? CBase.Game.GetTimeFromBeats(_Song.Medley.StartBeat, _Song.Bpm) + _Song.Gap : 0f;
                         // ReSharper disable CompareOfFloatsByEqualityOperator
                         _Song.Preview.Source = _Song.Preview.StartTime == 0 ? EDataSource.None : EDataSource.Calculated;
                         // ReSharper restore CompareOfFloatsByEqualityOperator
@@ -922,6 +922,13 @@ namespace VocaluxeLib.Songs
                         {
                             CLog.CSongLog.Warning("[{SongFileName}] Removed {NumEmptyLines} empty lines from P .This often indicates a problem with the line breaks in the file",
                                 CLog.Params(_Song.FileName, emptyLines));
+                        }
+
+                        if (voice.NumLines == 0)
+                        {
+                            CLog.CSongLog.Error("[{SongFileName}] No notes found for P{VoiceNr}", CLog.Params(_Song.FileName, i + 1));
+                            sr.Dispose();
+                            return false;
                         }
 
                         voice.UpdateTimings();

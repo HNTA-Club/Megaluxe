@@ -17,8 +17,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Drawing;
-using System.Drawing.Text;
+using System.Linq;
+using SkiaSharp;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
 using VocaluxeLib.Log;
@@ -28,78 +28,145 @@ namespace Vocaluxe.Base.Fonts
     class CFontStyle : IDisposable
     {
         private readonly string _FilePath;
-        private readonly EStyle _Style;
         public readonly float Outline; //0..1, 0=not outline 1=100% outline
         public readonly SColorF OutlineColor;
         private readonly float _MaxGlyphHeight;
         private readonly Dictionary<char, CGlyph> _Glyphs = new Dictionary<char, CGlyph>();
-        private PrivateFontCollection _Fonts;
-        private FontFamily _Family;
+        private readonly object _TypefaceLock = new object();
+        private SKTypeface _Typeface;
+        private bool _TypefaceLoaded;
+        private readonly Dictionary<char, SKTypeface> _FallbackTypefaces = new Dictionary<char, SKTypeface>();
+        private readonly Dictionary<string, SKTypeface> _FallbackFamilies = new Dictionary<string, SKTypeface>();
+        private readonly Dictionary<SKTypeface, SKFont> _GlyphCheckFonts = new Dictionary<SKTypeface, SKFont>();
 
-        public CFontStyle(string file, EStyle style, float outline, SColorF outlineColor)
+        public CFontStyle(string file, float outline, SColorF outlineColor)
         {
             _FilePath = file;
-            _Style = style;
             Outline = outline;
             OutlineColor = outlineColor;
 
             switch (CConfig.Config.Graphics.TextureQuality)
             {
                 case ETextureQuality.TR_CONFIG_TEXTURE_LOWEST:
-                    _MaxGlyphHeight = 20f;
-                    break;
-                case ETextureQuality.TR_CONFIG_TEXTURE_LOW:
                     _MaxGlyphHeight = 40f;
                     break;
-                case ETextureQuality.TR_CONFIG_TEXTURE_MEDIUM:
+                case ETextureQuality.TR_CONFIG_TEXTURE_LOW:
                     _MaxGlyphHeight = 60f;
                     break;
-                case ETextureQuality.TR_CONFIG_TEXTURE_HIGH:
+                case ETextureQuality.TR_CONFIG_TEXTURE_MEDIUM:
                     _MaxGlyphHeight = 80f;
                     break;
+                case ETextureQuality.TR_CONFIG_TEXTURE_HIGH:
+                    _MaxGlyphHeight = 120f;
+                    break;
                 case ETextureQuality.TR_CONFIG_TEXTURE_HIGHEST:
-                    _MaxGlyphHeight = 100f;
+                    _MaxGlyphHeight = 160f;
                     break;
                 default:
-                    _MaxGlyphHeight = 60f;
+                    _MaxGlyphHeight = 80f;
                     break;
             }
         }
 
-        private FontStyle _GetSystemFontStyle()
+        public SKTypeface GetTypeface()
         {
-            switch (_Style)
+            if (!_TypefaceLoaded)
             {
-                case EStyle.Normal:
-                    return FontStyle.Regular;
-                case EStyle.Italic:
-                    return FontStyle.Italic;
-                case EStyle.Bold:
-                    return FontStyle.Bold;
-                case EStyle.BoldItalic:
-                    return FontStyle.Bold | FontStyle.Italic;
+                lock (_TypefaceLock)
+                {
+                    if (!_TypefaceLoaded)
+                    {
+                        try
+                        {
+                            var loaded = SKTypeface.FromFile(_FilePath);
+                            if (loaded == null)
+                            {
+                                CLog.Error("Error opening font file " + _FilePath);
+                            }
+
+                            _Typeface = loaded;
+                        }
+                        catch (Exception e)
+                        {
+                            CLog.Error("Error opening font file " + _FilePath + ": " + e.Message);
+                        }
+                        finally
+                        {
+                            _TypefaceLoaded = true;
+                        }
+                    }
+                }
             }
 
-            throw new ArgumentException("Invalid style: " + _Style);
+            return _Typeface ?? SKTypeface.Default;
         }
 
-        public Font GetSystemFont(float height)
+        public SKTypeface GetTypeface(char chr)
         {
-            if (_Fonts == null)
+            var typeface = GetTypeface();
+            if (_ContainsGlyph(typeface, chr))
             {
-                _Fonts = new PrivateFontCollection();
-                try
-                {
-                    _Fonts.AddFontFile(_FilePath);
-                    _Family = _Fonts.Families[0];
-                }
-                catch (Exception e)
-                {
-                    CLog.Error("Error opening font file " + _FilePath + ": " + e.Message);
-                }
+                return typeface;
             }
 
-            return new Font(_Family, height, _GetSystemFontStyle(), GraphicsUnit.Pixel);
+            lock (_FallbackTypefaces)
+            {
+                SKTypeface fallback;
+                if (!_FallbackTypefaces.TryGetValue(chr, out fallback))
+                {
+                    fallback = _FallbackFamilies.Values.FirstOrDefault(known => _ContainsGlyph(known, chr));
+                    if (fallback != null)
+                    {
+                        _FallbackTypefaces.Add(chr, fallback);
+                        return fallback;
+                    }
+
+                    fallback = SKFontManager.Default.MatchCharacter(typeface.FamilyName, typeface.FontStyle, null, chr);
+                    if (fallback != null && !_ContainsGlyph(fallback, chr))
+                    {
+                        fallback.Dispose();
+                        fallback = null;
+                    }
+
+                    if (fallback != null)
+                    {
+                        SKTypeface known;
+                        if (_FallbackFamilies.TryGetValue(fallback.FamilyName, out known))
+                        {
+                            fallback.Dispose();
+                            fallback = known;
+                        }
+                        else
+                        {
+                            _FallbackFamilies.Add(fallback.FamilyName, fallback);
+                        }
+                    }
+
+                    _FallbackTypefaces.Add(chr, fallback);
+                }
+
+                return fallback ?? typeface;
+            }
+        }
+
+        private bool _ContainsGlyph(SKTypeface typeface, char chr)
+        {
+            if (typeface == null)
+            {
+                return false;
+            }
+
+            lock (_GlyphCheckFonts)
+            {
+                SKFont font;
+                if (!_GlyphCheckFonts.TryGetValue(typeface, out font))
+                {
+                    font = new SKFont(typeface);
+                    _GlyphCheckFonts[typeface] = font;
+                }
+
+                return font.ContainsGlyph(chr);
+            }
         }
 
         public void DrawGlyph(char chr, float fontHeight, float x, float y, float z, SColorF color, bool allMonitors = true)
@@ -172,10 +239,31 @@ namespace Vocaluxe.Base.Fonts
         {
             if (!_Disposed)
             {
-                if (_Fonts != null)
+                lock (_GlyphCheckFonts)
                 {
-                    _Fonts.Dispose();
-                    _Fonts = null;
+                    foreach (var font in _GlyphCheckFonts.Values)
+                    {
+                        font.Dispose();
+                    }
+
+                    _GlyphCheckFonts.Clear();
+                }
+
+                if (_Typeface != null)
+                {
+                    _Typeface.Dispose();
+                    _Typeface = null;
+                }
+
+                lock (_FallbackTypefaces)
+                {
+                    foreach (var fallback in _FallbackFamilies.Values)
+                    {
+                        fallback.Dispose();
+                    }
+
+                    _FallbackFamilies.Clear();
+                    _FallbackTypefaces.Clear();
                 }
 
                 _UnloadGlyphs();

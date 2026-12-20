@@ -21,8 +21,8 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Windows.Forms;
 using System.Xml.Serialization;
+using Vocaluxe.Lib;
 using Vocaluxe.Lib.Sound.Record;
 using Vocaluxe.Lib.Webcam;
 using VocaluxeLib;
@@ -78,9 +78,9 @@ namespace Vocaluxe.Base
             public ERenderer Renderer;
 #endif
 
-            [DefaultValue(ETextureQuality.TR_CONFIG_TEXTURE_HIGH)]
+            [DefaultValue(ETextureQuality.TR_CONFIG_TEXTURE_MEDIUM)]
             public ETextureQuality TextureQuality;
-            [XmlRanged(32, 1024), DefaultValue(512)]
+            [XmlRanged(256, 1024), DefaultValue(512)]
             public int CoverSize;
 
             [XmlRanged(1, 6), DefaultValue(1)]
@@ -194,6 +194,8 @@ namespace Vocaluxe.Base
             public EOffOn Tabs;
             [DefaultValue(EOffOn.TR_CONFIG_OFF)]
             public EOffOn AutoplayPreviews;
+            [DefaultValue(EOffOn.TR_CONFIG_ON)]
+            public EOffOn TileCaption;
             [XmlAltName("AutoplayPreviewDelay"), DefaultValue(500)]
             public int AutoplayPreviewDelay;
             [DefaultValue(ELyricsPosition.TR_CONFIG_LYRICSPOSITION_BOTTOM)]
@@ -218,7 +220,15 @@ namespace Vocaluxe.Base
             public EOffOn VideosInSongs;
             [DefaultValue(EOffOn.TR_CONFIG_OFF)]
             public EOffOn VideosToBackground;
-            [DefaultValue(EWebcamLib.AForgeNet)]
+            [DefaultValue(EOffOn.TR_CONFIG_ON)]
+            public EOffOn HardwareDecoding;
+            [DefaultValue(EOffOn.TR_CONFIG_ON)]
+            public EOffOn GpuColorConversion;
+            [XmlRanged(0, 64), DefaultValue(0)]
+            public int DecoderThreads;
+            [DefaultValue(EVideoDownscaleResolution.TR_CONFIG_SCALING_DISABLED)]
+            public EVideoDownscaleResolution VideoDownscaleResolution;
+            [DefaultValue(EWebcamLib.FFmpeg)]
             public EWebcamLib WebcamLib;
             public SWebcamConfig? WebcamConfig;
         }
@@ -236,6 +246,8 @@ namespace Vocaluxe.Base
             public EOffOn ServerActive;
             [DefaultValue(EOffOn.TR_CONFIG_OFF)]
             public EOffOn ServerEncryption;
+            [DefaultValue(EOffOn.TR_CONFIG_ON)]
+            public EOffOn ShowQueueInMainMenu;
             [DefaultValue(3000)]
             public int ServerPort;
             [DefaultValue(70)]
@@ -266,9 +278,9 @@ namespace Vocaluxe.Base
         //We need full path for folders for matching folder path with textfile path when loading
         public static readonly List<string> SongFolders = new List<string>
         {
-#if INSTALLER
+#if INSTALLER || MAC
             Path.Combine(CSettings.DataFolder, CSettings.FolderNameSongs),
-            Path.Combine(CSettings.ProgramFolder, FolderNameSongs)
+            Path.Combine(CSettings.ProgramFolder, CSettings.FolderNameSongs)
 #elif WIN
             Path.Combine(CSettings.ProgramFolder, CSettings.FolderNameSongs)
 #elif LINUX
@@ -281,13 +293,21 @@ namespace Vocaluxe.Base
         /// </summary>
         public static readonly List<string> ProfileFolders = new List<string>
         {
-#if INSTALLER
-            Path.Combine(CSettings.DataFolder, CSettings.FolderNameProfiles),
-            CSettings.FolderNameProfiles
+#if INSTALLER || LINUX || MAC
+            Path.Combine(CSettings.DataFolder, CSettings.FolderNameProfiles)
 #elif WIN
             CSettings.FolderNameProfiles
-#elif LINUX
-            Path.Combine(CSettings.DataFolder, CSettings.FolderNameProfiles)
+#endif
+        };
+
+        /// <summary>
+        ///     Additional read-only folders with avatars (shipped with the program)
+        ///     Profiles are only loaded from ProfileFolders, because the program folder might not be writable
+        /// </summary>
+        public static readonly List<string> AvatarFolders = new List<string>
+        {
+#if INSTALLER || LINUX || MAC
+            Path.Combine(CSettings.ProgramFolder, CSettings.FolderNameProfiles)
 #endif
         };
 
@@ -409,7 +429,7 @@ namespace Vocaluxe.Base
 
             // Init config file
             _LoadConfig();
-            if (!File.Exists(_FileConfig))
+            if (!File.Exists(_FileConfig) || _RewriteConfig)
             {
                 SaveConfig();
             }
@@ -418,22 +438,50 @@ namespace Vocaluxe.Base
         }
 
         private static bool _XmlErrorsOccured;
+        private static bool _RewriteConfig;
 
         private static void _HandleXmlError(CXmlException e)
         {
             _XmlErrorsOccured = true;
+            CLog.Warning("Config: {Message}", CLog.Params(e.ToString()));
         }
 
         private static void _LoadConfig()
         {
             _XmlErrorsOccured = false;
+            _RewriteConfig = false;
             var xml = new CXmlDeserializer(new CXmlErrorHandler(_HandleXmlError));
             if (File.Exists(_FileConfig))
             {
-                Config = xml.Deserialize<SConfig>(_FileConfig);
+                try
+                {
+                    Config = xml.Deserialize<SConfig>(_FileConfig);
+                }
+                catch (Exception e)
+                {
+                    CLog.Error(e, "The config file could not be read. Using default values.");
+                    try
+                    {
+                        File.Copy(_FileConfig, _FileConfig + ".broken", true);
+                    }
+                    catch (Exception) { }
+
+                    Config = xml.DeserializeString<SConfig>("<root />");
+                    _XmlErrorsOccured = false;
+                    _RewriteConfig = true;
+                }
+
                 if (_XmlErrorsOccured)
                 {
-                    CLog.Error("There were some warnings or errors loading the config file. Some values might have been reset to their defaults.");
+                    CLog.Error("There were some warnings or errors loading the config file. The affected values were reset to their defaults, the old file is kept as {File}.",
+                        CLog.Params(_FileConfig + ".old"));
+                    try
+                    {
+                        File.Copy(_FileConfig, _FileConfig + ".old", true);
+                    }
+                    catch (Exception) { }
+
+                    _RewriteConfig = true;
                 }
             }
             else
@@ -452,6 +500,8 @@ namespace Vocaluxe.Base
             {
                 Config.Game.NumPlayers = 2;
             }
+
+            Config.Graphics.CoverSize = Config.Graphics.CoverSize.Clamp(256, 1024);
 
             Array.Resize(ref Config.Game.Players, CSettings.MaxNumPlayer);
 
@@ -483,8 +533,8 @@ namespace Vocaluxe.Base
                 Platform = Environment.OSVersion.Platform.ToString(),
                 OSVersion = Environment.OSVersion.ToString(),
                 ProcessorCount = Environment.ProcessorCount,
-                Screens = Screen.AllScreens.Length,
-                PrimaryScreenResolution = Screen.PrimaryScreen.Bounds.Size.ToString(),
+                Screens = CSdl.GetDisplayCount(),
+                PrimaryScreenResolution = CSdl.GetPrimaryDisplaySize().ToString(),
                 Directory = CSettings.ProgramFolder
             };
         }
@@ -511,7 +561,7 @@ namespace Vocaluxe.Base
                 case "TextureQuality":
                     return "TextureQuality: " + CHelper.ListStrings(Enum.GetNames(typeof(ETextureQuality)));
                 case "CoverSize":
-                    return "CoverSize (pixels): 32, 64, 128, 256, 512, 1024 (default: 512)";
+                    return "CoverSize (pixels): 256, 512, 768, 1024 (default: 512)";
                 case "NumScreens":
                     return "Number of screens to use. 1 - 6 (default: 1)";
                 case "ScreenW":
@@ -548,6 +598,8 @@ namespace Vocaluxe.Base
                     return "Cover Loading: " + CHelper.ListStrings(Enum.GetNames(typeof(ECoverLoading)));
                 case "LyricStyle":
                     return "Lyric Style: " + CHelper.ListStrings(Enum.GetNames(typeof(ELyricStyle)));
+                case "TileCaption":
+                    return "Show artist and title on the selected tile of the song selection: " + CHelper.ListStrings(Enum.GetNames(typeof(EOffOn)));
                 case "PlayBackLib":
                     return "PlayBackLib: " + CHelper.ListStrings(Enum.GetNames(typeof(EPlaybackLib)));
                 case "RecordLib":
@@ -612,6 +664,14 @@ namespace Vocaluxe.Base
                     return "Show Videos while singing: " + CHelper.ListStrings(Enum.GetNames(typeof(EOffOn)));
                 case "VideosToBackground":
                     return "Show backgroundmusic videos as background: " + CHelper.ListStrings(Enum.GetNames(typeof(EOffOn)));
+                case "HardwareDecoding":
+                    return "Decode videos on the graphics card if supported, falls back to software decoding: " + CHelper.ListStrings(Enum.GetNames(typeof(EOffOn)));
+                case "GpuColorConversion":
+                    return "Upload videos as YUV and convert them to RGB on the graphics card (Direct3D/OpenGL): " + CHelper.ListStrings(Enum.GetNames(typeof(EOffOn)));
+                case "DecoderThreads":
+                    return "Number of threads used for decoding a video, 0 = automatic (all cores) [0..64]";
+                case "VideoDownscaleResolution":
+                    return "The resolution to which you want to downscale videos: " + CHelper.ListStrings(Enum.GetNames(typeof(EVideoDownscaleResolution)));
                 case "WebcamLib":
                     return "WebcamLib: " + CHelper.ListStrings(Enum.GetNames(typeof(EWebcamLib)));
                 case "MicDelay":
@@ -636,7 +696,9 @@ namespace Vocaluxe.Base
         {
             _CommentsGot.Clear();
             var xml = new CXmlSerializer(true, _GetComment);
-            xml.Serialize(_FileConfig, Config);
+            var tempFile = _FileConfig + ".tmp";
+            xml.Serialize(tempFile, Config);
+            File.Move(tempFile, _FileConfig, true);
         }
 
         /// <summary>
@@ -769,8 +831,10 @@ namespace Vocaluxe.Base
         /// </summary>
         public static void NormalizeSongPaths()
         {
+            Config.Game.SongFolder = Config.Game.SongFolder.Where(folder => !string.IsNullOrEmpty(folder)).ToArray();
+
             //Check if there are configured songfolders
-            if (Config.Game.SongFolder.Length > 0 && Config.Game.SongFolder[0] != "")
+            if (Config.Game.SongFolder.Length > 0)
             {
                 SongFolders.Clear();
 

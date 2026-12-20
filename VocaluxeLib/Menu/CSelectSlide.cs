@@ -111,8 +111,10 @@ namespace VocaluxeLib.Menu
 
         public bool Selectable
         {
-            get { return Visible; }
+            get { return Visible && Enabled; }
         }
+
+        public bool Enabled { get; set; } = true;
         public override float X
         {
             set
@@ -121,6 +123,7 @@ namespace VocaluxeLib.Menu
                 RectArrowLeft.X += delta;
                 RectArrowRight.X += delta;
                 base.X = value;
+                _NeedsRevalidate = true;
             }
         }
         public override float Y
@@ -131,6 +134,7 @@ namespace VocaluxeLib.Menu
                 RectArrowLeft.Y += delta;
                 RectArrowRight.Y += delta;
                 base.Y = value;
+                _NeedsRevalidate = true;
             }
         }
         public override float Z
@@ -144,10 +148,17 @@ namespace VocaluxeLib.Menu
             }
         }
 
+        private readonly Stopwatch _SelectTimer = new Stopwatch();
+
         public override bool Selected
         {
             set
             {
+                if (value && !base.Selected)
+                {
+                    _SelectTimer.Restart();
+                }
+
                 base.Selected = value;
 
                 if (!value)
@@ -389,7 +400,7 @@ namespace VocaluxeLib.Menu
 
         public void RenameValue(int index, string newName, CTextureRef newTexture = null)
         {
-            if (index < 0 && index >= _Values.Count)
+            if (index < 0 || index >= _Values.Count)
             {
                 return;
             }
@@ -583,9 +594,46 @@ namespace VocaluxeLib.Menu
 
         public void Draw()
         {
+            var scale = _GetSelectionScale();
+            if (scale > 1f)
+            {
+                CBase.Drawing.PushTransform(scale, Rect.X + Rect.W / 2f, Rect.Y + Rect.H / 2f, 0f, 1f);
+                _DrawSelectSlide();
+                CBase.Drawing.PopTransform();
+            }
+            else
+            {
+                _DrawSelectSlide();
+            }
+        }
+
+        private float _GetSelectionScale()
+        {
+            if (!Selected || !_SelectTimer.IsRunning || CBase.Settings.GetProgramState() == EProgramState.EditTheme)
+            {
+                return 1f;
+            }
+
+            var progress = _SelectTimer.ElapsedMilliseconds / 450f;
+            if (progress >= 1f)
+            {
+                _SelectTimer.Stop();
+                return 1f;
+            }
+
+            return 1f + 0.025f * (float)Math.Sin(Math.PI * progress);
+        }
+
+        private void _DrawSelectSlide()
+        {
             if (!Visible && CBase.Settings.GetProgramState() != EProgramState.EditTheme)
             {
                 return;
+            }
+
+            if (!Enabled)
+            {
+                CBase.Drawing.PushTransform(1f, 0f, 0f, 0f, 0.4f);
             }
 
             if (Selected)
@@ -630,6 +678,11 @@ namespace VocaluxeLib.Menu
             {
                 element.Text.Draw();
                 element.Img.Draw();
+            }
+
+            if (!Enabled)
+            {
+                CBase.Drawing.PopTransform();
             }
         }
 

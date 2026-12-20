@@ -187,17 +187,28 @@ namespace VocaluxeLib
         GstreamerSharp
     }
 
+    public enum EVideoDownscaleResolution
+    {
+        TR_CONFIG_SCALING_360p = 360,
+        TR_CONFIG_SCALING_480p = 480,
+        TR_CONFIG_SCALING_720p = 720,
+        TR_CONFIG_SCALING_1080p = 1080,
+        TR_CONFIG_SCALING_1440p = 1440,
+        TR_CONFIG_SCALING_2160p = 2160,
+        TR_CONFIG_SCALING_DISABLED = -1
+    }
+
     public enum EWebcamLib
     {
-        AForgeNet
+        FFmpeg
     }
 
     public enum ERecordLib
     {
+        PortAudio,
 #if WIN
-        DirectSound,
+        NAudio
 #endif
-        PortAudio
     }
 
     public enum EVideoDecoder
@@ -210,6 +221,7 @@ namespace VocaluxeLib
         // ReSharper disable InconsistentNaming
         TR_CONFIG_LIST, // list of covers and artist - title
         TR_CONFIG_TILE_BOARD, //chessboard like
+        TR_CONFIG_CLASSIC_LIST, // classic single-line list
         // ReSharper restore InconsistentNaming
     }
 
@@ -425,7 +437,6 @@ namespace VocaluxeLib
         Load,
         Main,
         Song,
-        Options,
         Sing,
         Profiles,
         Score,
@@ -440,10 +451,16 @@ namespace VocaluxeLib
         OptionsTheme,
         OptionsGraphics,
         OptionsServer,
+        OptionsSongFolders,
 
         Names,
         Credits,
         Party,
+        Statistics,
+        StatisticsDetail,
+        Jukebox,
+        JukeboxPlayer,
+        WebQueue,
 
         CountEntry //Leave this as last entry and never use it!
     }

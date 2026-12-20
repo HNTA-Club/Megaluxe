@@ -1,0 +1,597 @@
+# Build, test and release Vocaluxe (replaces appveyor.yml)
+#
+# - pull requests:          build + test x64/x86, ZIPs (with the .NET runtime included) as workflow artifacts
+#                           (installer only with "[build installer]" in the latest commit message)
+# - push to develop:        + installers, "Nightly" tag/release is moved to this commit
+# - push of any other tag:  + GitHub release for that tag (prerelease if the tag contains alpha/beta/rc)
+# - forks:                  build + test only, artifacts get the "_non-official-by-<owner>" suffix
+# - macOS (Apple Silicon):  app as disk image (DMG), published with the Windows builds; pull requests build it only with
+#                           "[build mac]" in the latest commit message (macOS runners are often busy)
+# - Linux (x64):            build + test only, no artifacts (see HowToBuildLinux.md)
+# - Flatpak (x64):          Flatpak bundle, published with the Windows builds (see HowToBuildLinux.md)
+name: CI
+
+on:
+  push:
+    branches:
+      - develop
+      - master
+      - 'release-*'
+    tags:
+      - '*'
+      - '!Nightly' # moved by this workflow itself
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  # not named CONFIGURATION/PLATFORM: MSBuild would read those environment variables as properties
+  BUILD_CONFIGURATION: ReleaseWin
+
+jobs:
+  build:
+    name: Windows ${{ matrix.platform }}
+    runs-on: windows-2025 # Windows Server 2025 with Visual Studio 2026
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      checks: write # test report
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, x86]
+    env:
+      # keep the version written by winPreBuild.ps1 in AssemblyInfo.cs (the installer build needs it too)
+      VOCALUXE_SKIP_POSTBUILD: true
+    steps:
+      - name: Configure git
+        run: git config --global core.autocrlf true
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history and tags for "git describe"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: WebApp/package-lock.json
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'NuGet.Config') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Prepare build variables
+        id: vars
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARCH: ${{ matrix.platform }}
+        run: |
+          $mainRepo = $Env:REPOSITORY -eq 'Vocaluxe/Vocaluxe'
+          $isPR = $Env:EVENT_NAME -eq 'pull_request'
+
+          # Version for winPreBuild.ps1 (AssemblyInfo) and name used for the artifacts
+          if ($isPR) {
+              $version = "0.0.0-na-PR_$Env:PR_NUMBER"
+              $name = "PR$Env:PR_NUMBER"
+          } else {
+              $version = git describe --long --tags --exclude Nightly 2>$null
+              if (-not $version) {
+                  # no tag reachable (e.g. a fork without tags): don't fail the step on git's exit code
+                  $version = '0.0.0-na-notversioned'
+                  $global:LASTEXITCODE = 0
+              }
+              # tag name (e.g. "0.5.0") or branch name as fallback, like on AppVeyor
+              $name = $Env:REF_NAME -replace '[^A-Za-z0-9._-]', '-'
+              # develop builds of the main repo are published as the Nightly release
+              if ($mainRepo -and $Env:EVENT_NAME -eq 'push' -and $Env:REF_NAME -eq 'develop') {
+                  $name = 'Nightly'
+              }
+          }
+          $suffix = if ($mainRepo) { '' } else { "_non-official-by-$Env:OWNER" }
+
+          # Installer: always, except for pull requests without "[build installer]" in the latest commit message
+          $installer = $true
+          if ($isPR) {
+              $message = git log -1 --format=%B $Env:PR_HEAD_SHA
+              $installer = [bool]($message -match '\[build installer\]')
+          }
+
+          Write-Host "Version:   $version"
+          Write-Host "Name:      $name$suffix"
+          Write-Host "Installer: $installer"
+
+          "GIT_VERSION_TAG=$version" >> $Env:GITHUB_ENV
+          "zip=Vocaluxe_${name}_Windows_$($Env:ARCH)$suffix.zip" >> $Env:GITHUB_OUTPUT
+          "installer-name=Vocaluxe_${name}_Windows_$($Env:ARCH)$suffix_Installer.exe" >> $Env:GITHUB_OUTPUT
+          "installer=$($installer.ToString().ToLower())" >> $Env:GITHUB_OUTPUT
+
+      - name: Download theme videos
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/Vocaluxe/VocaluxeDependencies/raw/master/zips/themes/vocaluxe.themes.vocaluxe-2024.video-part1.zip' -OutFile theme-videos.zip
+          7z x -aoa -oOutput/ theme-videos.zip
+          Remove-Item theme-videos.zip
+
+      - name: Build
+        run: msbuild Vocaluxe.sln /restore /m /nologo /verbosity:minimal /bl:msbuild.binlog /p:Configuration=${{ env.BUILD_CONFIGURATION }} /p:Platform=${{ matrix.platform }}
+
+      - name: Test
+        if: matrix.platform == 'x64'
+        shell: pwsh
+        run: |
+          dotnet test Tests/Tests.csproj --no-build -c $Env:BUILD_CONFIGURATION -p:Platform=x64 `
+              --logger 'trx;LogFileName=TestResult.trx' --logger 'console;verbosity=normal' `
+              --results-directory TestResults
+          exit $LASTEXITCODE
+
+      - name: Upload test results
+        if: ${{ !cancelled() && matrix.platform == 'x64' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults/*.trx
+          if-no-files-found: ignore
+
+      - name: Test report
+        # needs "checks: write", which pull requests from forks don't get
+        if: ${{ !cancelled() && matrix.platform == 'x64' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        uses: dorny/test-reporter@v3
+        with:
+          name: Tests (Windows x64)
+          path: TestResults/*.trx
+          reporter: dotnet-trx
+          fail-on-error: false
+
+      - name: Create ZIP
+        shell: pwsh
+        env:
+          ZIP: ${{ steps.vars.outputs.zip }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Push-Location Output
+          # leave out debug symbols of third-party libraries (libSkiaSharp.pdb alone is ~90 MB),
+          # keep the small Vocaluxe*.pdb for line numbers in stack traces
+          $exclude = Get-ChildItem -Recurse -File -Filter *.pdb |
+              Where-Object Name -notlike 'Vocaluxe*' |
+              ForEach-Object { (Resolve-Path -Relative $_.FullName) -replace '^\.[\\/]', '' }
+          $exclude | ForEach-Object { Write-Host "Excluded: $_" }
+          $exclude | Set-Content -Encoding utf8 ../zip-exclude.txt
+          7z a "../dist/$Env:ZIP" * '-x@../zip-exclude.txt'
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Add .NET runtime to ZIP
+        shell: pwsh
+        env:
+          ZIP: ${{ steps.vars.outputs.zip }}
+          ARCH: ${{ matrix.platform }}
+        run: |
+          $stage = Join-Path $Env:RUNNER_TEMP 'portable'
+          $publish = Join-Path $Env:RUNNER_TEMP 'publish'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          msbuild Vocaluxe/Vocaluxe.csproj /t:Publish /nologo /verbosity:minimal /p:NoBuild=true /p:PortableRuntime=true `
+              "/p:Configuration=$Env:BUILD_CONFIGURATION" "/p:Platform=$Env:ARCH" "/p:PublishDir=$publish\"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $publish 'Vocaluxe.exe') $stage
+
+          $releases = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+          $runtime = $releases.releases[0].'aspnetcore-runtime'
+          $file = $runtime.files | Where-Object name -eq "aspnetcore-runtime-win-$Env:ARCH.zip" | Select-Object -First 1
+          if (-not $file) { throw "No ASP.NET Core runtime $($runtime.version) for win-$Env:ARCH found" }
+          Write-Host "ASP.NET Core runtime: $($runtime.version)"
+          $archive = Join-Path $Env:RUNNER_TEMP 'aspnetcore-runtime.zip'
+          Invoke-WebRequest $file.url -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA512).Hash -ne $file.hash) { throw 'Hash of the ASP.NET Core runtime does not match' }
+          7z x -y "-o$(Join-Path $stage 'dotnet')" $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Push-Location $stage
+          7z a "$Env:GITHUB_WORKSPACE/dist/$Env:ZIP" *
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build installer
+        # own build in the InstallerWin configuration (user data in Documents\Vocaluxe), so it runs after the ZIP
+        if: steps.vars.outputs.installer == 'true'
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.platform }}
+          INSTALLER_NAME: ${{ steps.vars.outputs.installer-name }}
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and
+              -not (Get-ChildItem ${env:ProgramFiles(x86)}, $env:ProgramFiles -Directory -Filter 'Inno Setup *' -ErrorAction SilentlyContinue)) {
+              choco install innosetup -y --no-progress
+              if ($LASTEXITCODE -ne 0) { throw 'Installing Inno Setup failed' }
+          }
+          ./Installer/build-installer.ps1 -Platform $Env:ARCH -SkipThemeVideos -KeepLibs
+          # same naming as the ZIP: tag name (e.g. "Nightly", "0.5.0") or branch name as fallback
+          $setup = Get-ChildItem "./Installer/Setup Files/*_Windows_$($Env:ARCH)_Installer.exe" | Select-Object -First 1
+          if (-not $setup) { throw 'No setup was created' }
+          Copy-Item $setup.FullName "dist/$Env:INSTALLER_NAME"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+
+      - name: Upload MSBuild log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: msbuild-log-${{ matrix.platform }}
+          path: msbuild.binlog
+          if-no-files-found: ignore
+
+  # Linux (x64): build with the makefile and run the tests in the configuration ReleaseLinux, see HowToBuildLinux.md
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history and tags for "git describe" in linuxPreBuildEvent.sh
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: WebApp/package-lock.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'NuGet.Config') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Install GStreamer development files
+        # make builds the glue library for gstreamer-sharp (GstreamerSharpGlue) with them
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgstreamer1.0-dev
+
+      - name: Build
+        run: make
+
+      - name: Test
+        run: |
+          dotnet test Tests/Tests.csproj -c ReleaseLinux -p:Platform=x64 \
+            --logger 'trx;LogFileName=TestResult.trx' --logger 'console;verbosity=normal' \
+            --results-directory TestResults
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-linux
+          path: TestResults/*.trx
+          if-no-files-found: ignore
+
+  # Flatpak (x64): the same build and the same image as Flatpak/build.sh. The release job publishes the bundle.
+  # Tags get the Flatpak branch "stable", pre-release tags (alpha, beta, rc) get "beta", and all other builds get
+  # "nightly". Users can install the branches side by side.
+  flatpak:
+    name: Flatpak x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    container:
+      # Use the image for the runtime branch of the manifest (runtime-version in Flatpak/org.vocaluxe.Vocaluxe.yml)
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged # flatpak-builder needs namespaces for its sandbox
+      # The image has the runtimes in /var/lib/flatpak, on overlayfs. There, flatpak cannot update or remove them
+      # ("Invalid cross-device link"). Then the build fails when Flathub has a newer runtime than the image. Docker
+      # copies the folder into this volume, and in the volume the updates work. Flatpak/build.sh also uses a volume.
+      volumes:
+        - /var/lib/flatpak
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history and tags for "git describe" in linuxPreBuildEvent.sh
+
+      - name: Set variables
+        id: vars
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # same naming as the Windows and macOS builds. "x64" must be the 4th part: www.vocaluxe.org finds the
+          # Linux download by it.
+          if [ "$EVENT_NAME" = pull_request ]; then
+            name="PR$PR_NUMBER"
+          else
+            name=$(printf '%s' "$REF_NAME" | tr -c 'A-Za-z0-9._-' '-')
+            if [ "$REPOSITORY" = Vocaluxe/Vocaluxe ] && [ "$EVENT_NAME" = push ] && [ "$REF_NAME" = develop ]; then
+              name=Nightly
+            fi
+          fi
+          suffix=""
+          if [ "$REPOSITORY" != Vocaluxe/Vocaluxe ]; then suffix="_non-official-by-$OWNER"; fi
+          branch=nightly
+          if [ "$REF_TYPE" = tag ]; then
+            branch=stable
+            # the same check as for the GitHub pre-release in the release job
+            if echo "$REF_NAME" | grep -qiE 'alpha|beta|rc'; then branch=beta; fi
+          fi
+          echo "Name:   $name$suffix"
+          echo "Branch: $branch"
+          echo "bundle=Vocaluxe_${name}_Linux_x64_Flatpak$suffix.flatpak" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      # The build has no network. It gets the packages from Flatpak/nuget-sources.json and Flatpak/npm-sources.json.
+      # This step writes both lists from the project files, so that they always agree (e.g. after a Dependabot update).
+      - name: Write package lists
+        run: |
+          # The job runs as root, but the checkout belongs to the user of the runner. Without this, git stops with
+          # "detected dubious ownership" (exit code 128).
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          Flatpak/update-sources.sh
+
+      - name: Build
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: Flatpak/org.vocaluxe.Vocaluxe.yml
+          bundle: ${{ steps.vars.outputs.bundle }}
+          branch: ${{ steps.vars.outputs.branch }}
+          upload-artifact: false
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-x64
+          path: ${{ steps.vars.outputs.bundle }}
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+
+  # Pull requests build macOS only with "[build mac]" in the latest commit message, everything else always does
+  macos-check:
+    name: Check macOS build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+
+      - name: Check commit message
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          build=true
+          if [ "$EVENT_NAME" = pull_request ] && ! git log -1 --format=%B | grep -q '\[build mac\]'; then
+            build=false
+            echo 'macOS is not built for this pull request (add "[build mac]" to the commit message to build it)'
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  # macOS (Apple Silicon): self-contained app bundle (.NET runtime and native libraries included), see HowToBuildMac.md
+  macos:
+    name: macOS arm64
+    needs: macos-check
+    if: needs.macos-check.outputs.build == 'true'
+    runs-on: macos-15 # Apple Silicon (the app is built for macOS 14 anyway, independent of the runner version)
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VOCALUXE_SKIP_POSTBUILD: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history and tags for "git describe"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: WebApp/package-lock.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'NuGet.Config') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Prepare build variables
+        id: vars
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # same version and naming as the Windows build
+          if [ "$EVENT_NAME" = pull_request ]; then
+            version="0.0.0-na-PR_$PR_NUMBER"
+            name="PR$PR_NUMBER"
+          else
+            version=$(git describe --long --tags --exclude Nightly 2>/dev/null || echo 0.0.0-na-notversioned)
+            name=${REF_NAME//[^A-Za-z0-9._-]/-}
+            if [ "$REPOSITORY" = Vocaluxe/Vocaluxe ] && [ "$EVENT_NAME" = push ] && [ "$REF_NAME" = develop ]; then
+              name=Nightly
+            fi
+          fi
+          suffix=""
+          [ "$REPOSITORY" = Vocaluxe/Vocaluxe ] || suffix="_non-official-by-$OWNER"
+          echo "Version: $version"
+          echo "Name:    $name$suffix"
+          echo "GIT_VERSION_TAG=$version" >> "$GITHUB_ENV"
+          echo "dmg=Vocaluxe_${name}_macOS_arm64$suffix.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Download theme videos
+        continue-on-error: true
+        run: |
+          curl -fsSL -o theme-videos.zip 'https://github.com/Vocaluxe/VocaluxeDependencies/raw/master/zips/themes/vocaluxe.themes.vocaluxe-2024.video-part1.zip'
+          unzip -o -q theme-videos.zip -d Output
+          rm theme-videos.zip
+
+      - name: Build app
+        run: MacOS/build-app.sh --no-videos --dmg
+
+      - name: Test
+        run: |
+          dotnet test Tests/Tests.csproj --no-build -c ReleaseMac -p:Platform=arm64 \
+            --logger 'trx;LogFileName=TestResult.trx' --logger 'console;verbosity=normal' \
+            --results-directory TestResults
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-macos
+          path: TestResults/*.trx
+          if-no-files-found: ignore
+
+      - name: Rename disk image
+        env:
+          DMG: ${{ steps.vars.outputs.dmg }}
+        run: |
+          mkdir -p dist
+          mv MacOS/Build/Vocaluxe.dmg "dist/$DMG"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+
+  release:
+    name: Release
+    needs: [build, macos, flatpak]
+    # the Windows builds are required, a failed macOS or Flatpak build doesn't stop the release
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      github.repository == 'Vocaluxe/Vocaluxe' && github.event_name == 'push' &&
+      (startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/develop')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # tags and releases
+      pages: write # rebuild of www.vocaluxe.org
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      REF_NAME: ${{ github.ref_name }}
+    steps:
+      - name: Download builds
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-*
+          merge-multiple: true
+          path: dist
+
+      - name: Download macOS build
+        if: needs.macos.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-arm64
+          path: dist
+
+      - name: Download Flatpak build
+        if: needs.flatpak.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: flatpak-x64
+          path: dist
+
+      - name: List files
+        run: ls -l dist
+
+      - name: Nightly release
+        if: github.ref == 'refs/heads/develop'
+        run: |
+          gh release delete Nightly --yes || true
+          # move the Nightly tag to this commit (pushes with GITHUB_TOKEN don't trigger new workflow runs)
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/Nightly" -f sha="$GITHUB_SHA" -F force=true \
+            || gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/Nightly -f sha="$GITHUB_SHA"
+          gh release create Nightly dist/* --verify-tag --prerelease \
+            --title "Latest Nightly build" --notes "$GITHUB_SHA"
+
+      - name: Tag release
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if gh release view "$REF_NAME" > /dev/null 2>&1; then
+            # keep an existing (maybe hand-written) release, only replace its files
+            gh release upload "$REF_NAME" dist/* --clobber
+          else
+            prerelease=""
+            if echo "$REF_NAME" | grep -qiE 'alpha|beta|rc'; then prerelease="--prerelease"; fi
+            gh release create "$REF_NAME" dist/* --verify-tag $prerelease \
+              --title "$REF_NAME" --notes "$GITHUB_SHA"
+          fi
+
+      - name: Update website
+        # www.vocaluxe.org (gh-pages) shows the release downloads
+        continue-on-error: true
+        run: gh api -X POST "repos/$GH_REPO/pages/builds"
