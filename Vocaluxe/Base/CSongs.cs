@@ -414,6 +414,7 @@ namespace Vocaluxe.Base
             {
                 SongsLoaded = false;
                 Songs.Clear();
+                CSong.ClearLoadedCoverCache();
                 _NumSongsLoaded = 0;
 
                 IEnumerable<string> files;
@@ -503,10 +504,12 @@ namespace Vocaluxe.Base
             switch (CConfig.Config.Theme.CoverLoading)
             {
                 case ECoverLoading.TR_CONFIG_COVERLOADING_ATSTART:
+                    CSong.MaxLoadedSmallCovers = 0;
                     _LoadCovers();
                     break;
                 case ECoverLoading.TR_CONFIG_COVERLOADING_DYNAMIC:
-                    _LoadCoversAsync();
+                case ECoverLoading.TR_CONFIG_COVERLOADING_ONDEMAND:
+                    CSong.MaxLoadedSmallCovers = 250;
                     break;
             }
         }

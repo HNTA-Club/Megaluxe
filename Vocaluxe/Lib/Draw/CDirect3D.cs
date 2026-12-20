@@ -51,17 +51,17 @@ namespace Vocaluxe.Lib.Draw
         public ID3D11ShaderResourceView[] PlaneViews;
         public ID3D11RenderTargetView TargetView;
 
-        public CD3DTexture(ID3D11Device device, Size dataSize, int texWidth = 0, int texHeight = 0) : base(dataSize, new Size(texWidth, texHeight))
+        public CD3DTexture(ID3D11Device device, Size dataSize, int texWidth = 0, int texHeight = 0, bool isRenderTarget = false) : base(dataSize, new Size(texWidth, texHeight))
         {
             if (device == null)
             {
                 return;
             }
 
-            HasMips = texWidth < 1280 && texHeight < 720;
-            var description = new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)texWidth, (uint)texHeight, 1, HasMips ? 0u : 1u,
-                BindFlags.ShaderResource | BindFlags.RenderTarget, ResourceUsage.Default, CpuAccessFlags.None, 1, 0,
-                HasMips ? ResourceOptionFlags.GenerateMips : ResourceOptionFlags.None);
+            HasMips = false;
+            var bindFlags = isRenderTarget ? BindFlags.ShaderResource | BindFlags.RenderTarget : BindFlags.ShaderResource;
+            var description = new Texture2DDescription(Format.B8G8R8A8_UNorm, (uint)texWidth, (uint)texHeight, 1, 1u,
+                bindFlags, ResourceUsage.Default, CpuAccessFlags.None, 1, 0, ResourceOptionFlags.None);
             D3DTexture = device.CreateTexture2D(description);
             View = device.CreateShaderResourceView(D3DTexture);
         }
@@ -944,6 +944,16 @@ float4 PS(SPixel input) : SV_TARGET
             }
 
             return new CD3DTexture(_Device, dataSize, _CheckForNextPowerOf2(dataSize.Width), _CheckForNextPowerOf2(dataSize.Height));
+        }
+
+        protected override CD3DTexture _CreateYuvTexture(Size dataSize)
+        {
+            if (dataSize.Width < 0)
+            {
+                return new CD3DTexture(null, dataSize);
+            }
+
+            return new CD3DTexture(_Device, dataSize, _CheckForNextPowerOf2(dataSize.Width), _CheckForNextPowerOf2(dataSize.Height), isRenderTarget: true);
         }
 
         public override bool SupportsYuvVideo

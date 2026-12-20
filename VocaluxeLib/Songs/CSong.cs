@@ -84,8 +84,13 @@ namespace VocaluxeLib.Songs
     public partial class CSong
     {
         private static readonly SemaphoreSlim _CoverLoadSemaphore = new SemaphoreSlim(2, 2);
+        public static int MaxLoadedSmallCovers { get; set; } = 250;
+        private static readonly object _LoadedCoversLock = new object();
+        private static readonly HashSet<CSong> _LoadedCovers = new HashSet<CSong>();
         private volatile CTextureRef _CoverTextureSmall;
         private readonly object _CoverLock = new object();
+        private long _CoverLastUsedTick;
+        private bool _CoverOwnedBySong;
         private int _CoverLoadingStarted;
         private int _CoverLoadFailures;
         private CTextureRef _CoverTextureBig;
@@ -124,7 +129,13 @@ namespace VocaluxeLib.Songs
                     LoadSmallCover();
                 }
 
-                return _CoverTextureSmall;
+                var cover = _CoverTextureSmall;
+                if (cover != null)
+                {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                }
+
+                return cover;
             }
         }
 
@@ -135,6 +146,7 @@ namespace VocaluxeLib.Songs
                 var cover = _CoverTextureSmall;
                 if (cover != null)
                 {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
                     return cover;
                 }
 
@@ -168,7 +180,7 @@ namespace VocaluxeLib.Songs
 
         public CTextureRef CoverTextureBig
         {
-            get => _CoverTextureBig ?? _CoverTextureSmall ?? CoverTextureSmallNoWait;
+            get => _CoverTextureBig ?? CoverTextureSmallNoWait;
         }
 
         public string Title = string.Empty;
@@ -392,10 +404,12 @@ namespace VocaluxeLib.Songs
 
         public void LoadSmallCover()
         {
+            var loadedSongOwned = false;
             lock (_CoverLock)
             {
                 if (_CoverTextureSmall != null)
                 {
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
                     return;
                 }
 
@@ -403,10 +417,91 @@ namespace VocaluxeLib.Songs
                 if (Cover != "" && CBase.DataBase.GetCover(Path.Combine(Folder, Cover), ref cover, CBase.Config.GetCoverSize()))
                 {
                     _CoverTextureSmall = cover;
-                    return;
+                    _CoverOwnedBySong = true;
+                    Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                    loadedSongOwned = true;
+                }
+                else
+                {
+                    _CoverTextureSmall = CBase.Cover.GenerateCover(Title, ECoverGeneratorType.Song, null);
+                    _CoverOwnedBySong = false;
+                }
+            }
+
+            if (loadedSongOwned)
+            {
+                _RegisterAndTrimLoadedCovers(this);
+            }
+        }
+
+        public static void ClearLoadedCoverCache()
+        {
+            lock (_LoadedCoversLock)
+            {
+                _LoadedCovers.Clear();
+            }
+        }
+
+        private static void _RegisterAndTrimLoadedCovers(CSong loadedSong)
+        {
+            List<CSong> toEvict = null;
+            lock (_LoadedCoversLock)
+            {
+                _LoadedCovers.Add(loadedSong);
+                var maxCovers = MaxLoadedSmallCovers;
+                if (maxCovers > 0 && _LoadedCovers.Count > maxCovers)
+                {
+                    var target = Math.Max(1, maxCovers - Math.Max(16, maxCovers / 8));
+                    var count = _LoadedCovers.Count - target;
+                    toEvict = _LoadedCovers
+                        .Where(s => !ReferenceEquals(s, loadedSong))
+                        .OrderBy(s => Volatile.Read(ref s._CoverLastUsedTick))
+                        .Take(count)
+                        .ToList();
+                    foreach (var victim in toEvict)
+                    {
+                        _LoadedCovers.Remove(victim);
+                    }
+                }
+            }
+
+            if (toEvict != null)
+            {
+                foreach (var victim in toEvict)
+                {
+                    victim._UnloadSmallCoverIfStale();
+                }
+            }
+        }
+
+        private void _UnloadSmallCoverIfStale()
+        {
+            if (Environment.TickCount64 - Volatile.Read(ref _CoverLastUsedTick) < 1000)
+            {
+                lock (_LoadedCoversLock)
+                {
+                    _LoadedCovers.Add(this);
                 }
 
-                _CoverTextureSmall = CBase.Cover.GenerateCover(Title, ECoverGeneratorType.Song, null);
+                return;
+            }
+
+            CTextureRef toRemove = null;
+            lock (_CoverLock)
+            {
+                if (_CoverOwnedBySong && _CoverTextureSmall != null)
+                {
+                    toRemove = _CoverTextureSmall;
+                    _CoverTextureSmall = null;
+                    _CoverOwnedBySong = false;
+                    Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                    Interlocked.Exchange(ref _CoverLoadFailures, 0);
+                }
+            }
+
+            if (toRemove != null)
+            {
+                CBase.Drawing?.RemoveTexture(ref toRemove);
             }
         }
 

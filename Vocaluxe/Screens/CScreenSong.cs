@@ -1359,7 +1359,7 @@ namespace Vocaluxe.Screens
         }
         private void _PreloadVisibleCovers()
         {
-            if (CConfig.Config.Theme.CoverLoading == ECoverLoading.TR_CONFIG_COVERLOADING_DYNAMIC)
+            if (CConfig.Config.Theme.CoverLoading != ECoverLoading.TR_CONFIG_COVERLOADING_ATSTART)
             {
                 return;
             }

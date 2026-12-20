@@ -470,24 +470,29 @@ namespace Vocaluxe.Base
                 _PreviewStartWaitCounter = 0;
             }
 
-            Stop();
+            var previewSongId = _PreviewPlayer.SongId;
+            var previewPosition = _PreviewPlayer.Position;
+            _PreviewPlayer.Close();
             _CurPlayer = _BGPlayer;
             if (_MusicSource != EBackgroundMusicSource.TR_CONFIG_NO_OWN_MUSIC)
             {
-                var song = CSongs.GetSong(_PreviewPlayer.SongId);
+                var song = CSongs.GetSong(previewSongId);
                 if (song != null)
                 {
                     _CurPlayer.Load(song);
-                    _CurPlayer.Position = _PreviewPlayer.Position;
+                    if (previewPosition >= 0f)
+                    {
+                        _CurPlayer.Position = previewPosition;
+                    }
                 }
                 else
                 {
                     // Song not found — stop playback cleanly instead of crashing
                     _CurPlayer.Stop();
 #if DEBUG
-                    Debug.WriteLine($"StopPreview(): Tried to load null song (SongId={_PreviewPlayer.SongId})");
+                    Debug.WriteLine($"StopPreview(): Tried to load null song (SongId={previewSongId})");
 #else
-                    Trace.TraceWarning($"StopPreview(): Tried to load null song (SongId={_PreviewPlayer.SongId})");
+                    Trace.TraceWarning($"StopPreview(): Tried to load null song (SongId={previewSongId})");
 #endif
                 }
             }
