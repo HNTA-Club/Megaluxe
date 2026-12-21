@@ -21,6 +21,7 @@
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text;
 using SkiaSharp;
 using VocaluxeLib;
 using VocaluxeLib.Draw;
@@ -34,15 +35,15 @@ namespace Vocaluxe.Base.Fonts
         private readonly RectangleF _DrawBounding;
         public readonly float MaxHeight;
 
-        public CGlyph(char chr, CFontStyle fontStyle, float maxHeight)
+        public CGlyph(int codePoint, CFontStyle fontStyle, float maxHeight)
         {
             MaxHeight = maxHeight;
             var outlineSize = fontStyle.Outline * maxHeight;
-            var chrString = chr.ToString();
+            var chrString = char.ConvertFromUtf32(codePoint);
 
             var baseTypeface = fontStyle.GetTypeface();
-            var typeface = fontStyle.GetTypeface(chr);
-            var isWhiteSpace = char.IsWhiteSpace(chr);
+            var typeface = fontStyle.GetTypeface(codePoint);
+            var isWhiteSpace = Rune.TryCreate(codePoint, out var rune) && Rune.IsWhiteSpace(rune);
             SizeF fullSize;
             Size bmpSize;
             float ascent;
@@ -67,11 +68,11 @@ namespace Vocaluxe.Base.Fonts
                     _BoundingBox.Width += outlineSize / 2;
                     _BoundingBox.Height += outlineSize;
                     fullSize.Width += outlineSize;
-                    bmpSize = new Size((int)fullSize.Width, (int)Math.Round(_BoundingBox.Height));
+                    bmpSize = new Size(Math.Max(1, (int)fullSize.Width), Math.Max(1, (int)Math.Round(_BoundingBox.Height)));
                 }
                 else
                 {
-                    fullSize.Width = chr == ' ' || width <= 0 ? maxHeight / 3 : width;
+                    fullSize.Width = codePoint == ' ' || width <= 0 ? maxHeight / 3 : width;
                     _BoundingBox = fullSize;
                     _BoundingBox.Height += outlineSize;
                     bmpSize = new Size(1, 1);
