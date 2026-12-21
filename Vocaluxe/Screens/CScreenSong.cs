@@ -561,6 +561,13 @@ namespace Vocaluxe.Screens
                             }
                             break;
 
+                        case Keys.U:
+                            if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
+                            {
+                                _ToggleSort((int)ESongSorting.TR_CONFIG_LENGTH);
+                            }
+                            break;
+
                         case Keys.I:
                             if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
                             {
@@ -1345,6 +1352,7 @@ namespace Vocaluxe.Screens
             }
 
             var songId = song.Id;
+            var isDuet = song.IsDuet;
             _InfoSongId = songId;
             if (song.HighScore <= 0)
             {
@@ -1352,30 +1360,41 @@ namespace Vocaluxe.Screens
                 return;
             }
 
-            _Texts[_TextInfoHighscoreValue].Text = song.HighScore.ToString();
+            _Texts[_TextInfoHighscoreValue].Text = "...";
             Task.Run(() =>
             {
+                string text = "-";
                 try
                 {
-                    var scores = CDataBase.LoadScore(songId, EGameMode.TR_GAMEMODE_NORMAL, EHighscoreStyle.TR_CONFIG_HIGHSCORE_LIST_BEST);
-                    if (scores == null || scores.Count == 0)
+                    var mode = isDuet ? EGameMode.TR_GAMEMODE_DUET : EGameMode.TR_GAMEMODE_NORMAL;
+                    var scores = CDataBase.LoadScore(songId, mode, EHighscoreStyle.TR_CONFIG_HIGHSCORE_LIST_BEST);
+                    if ((scores == null || scores.Count == 0) && isDuet)
                     {
-                        return;
+                        scores = CDataBase.LoadScore(songId, EGameMode.TR_GAMEMODE_NORMAL, EHighscoreStyle.TR_CONFIG_HIGHSCORE_LIST_BEST);
                     }
 
-                    var best = scores.OrderByDescending(score => score.Score).First();
-                    lock (_InfoHighscoreLock)
+                    if (scores != null && scores.Count > 0)
                     {
-                        if (_InfoSongId == songId)
+                        var best = scores.OrderByDescending(score => score.Score).First();
+                        if (best.DateTicks > 0 && best.DateTicks <= DateTime.MaxValue.Ticks)
                         {
-                            _PendingHighscoreSongId = songId;
-                            _PendingHighscoreText = best.Score + " (" + best.Name + ")";
+                            var days = Math.Max(0, (int)Math.Floor((DateTime.Now.Date - new DateTime(best.DateTicks).Date).TotalDays));
+                            text = days == 0 ? "Today" : days == 1 ? "1 day ago" : days + " days ago";
                         }
                     }
                 }
                 catch
                 {
-                    // Keep the preloaded numeric highscore text on transient DB errors.
+                    text = "-";
+                }
+
+                lock (_InfoHighscoreLock)
+                {
+                    if (_InfoSongId == songId)
+                    {
+                        _PendingHighscoreSongId = songId;
+                        _PendingHighscoreText = text;
+                    }
                 }
             });
         }

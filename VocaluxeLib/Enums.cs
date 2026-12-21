@@ -262,7 +262,8 @@ namespace VocaluxeLib
         TR_CONFIG_DIFFICULTY,
         TR_CONFIG_DIFFICULTY_AGILITY,
         TR_CONFIG_DIFFICULTY_RANGE,
-        TR_CONFIG_DIFFICULTY_PACE
+        TR_CONFIG_DIFFICULTY_PACE,
+        TR_CONFIG_LENGTH
         // ReSharper restore InconsistentNaming
     }
 

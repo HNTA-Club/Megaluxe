@@ -985,6 +985,8 @@ namespace VocaluxeLib.Songs
                             _Song.Difficulty = voice1.Difficulty;
                         }
                     }
+
+                    _Song.UpdateEstimatedLength();
                 }
                 catch (Exception e)
                 {

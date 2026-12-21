@@ -332,7 +332,7 @@ namespace VocaluxeLib.Menu.SongMenu
 
         private void _LayoutRowTexts(CText title, CText artist, CText sortText, SRectF row, int index, bool isInCategory)
         {
-            var x = row.X + row.H + _SpaceW;
+            var x = row.X + 12f;
             var rightEdge = Rect.Right - 12f;
             var w = Rect.Right - x - 5f;
             var itemCount = isInCategory ? CBase.Songs.GetNumSongsVisible() : CBase.Songs.GetNumCategories();
@@ -460,6 +460,8 @@ namespace VocaluxeLib.Menu.SongMenu
 
                     accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Pace);
                     return "★ " + song.Difficulty.Pace.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                case ESongSorting.TR_CONFIG_LENGTH:
+                    return CSong.FormatDuration(song.EstimatedLength);
                 default:
                     return "";
             }
@@ -474,7 +476,7 @@ namespace VocaluxeLib.Menu.SongMenu
                 var index = i + _Offset;
                 var row = _GetRowRect(index, _Offset, progress);
 
-                _Tiles[i].MaxRect = new SRectF(row.X, row.Y, row.H, row.H, row.Z);
+                _Tiles[i].MaxRect = new SRectF(row.X, row.Y, row.W, row.H, row.Z);
                 _RowBackgrounds[i].MaxRect = new SRectF(row.X, row.Y - 4f, row.W, row.H + 8f, row.Z + 0.05f);
                 _RowBackgrounds[i].Color = new SColorF(1f, 1f, 1f, index == _ExpandedNr ? 0.25f : 0f);
                 _LayoutRowTexts(_Texts[i], _SubTexts[i], _SortTexts[i], row, index, isInCategory);
@@ -854,13 +856,12 @@ namespace VocaluxeLib.Menu.SongMenu
                 var lastSelection = _SelectionNr;
                 var i = 0;
                 var somethingSelected = false;
+                var itemCount = CBase.Songs.IsInCategory() ? CBase.Songs.GetNumSongsVisible() : CBase.Songs.GetNumCategories();
 
                 foreach (var tile in _Tiles)
                 {
-                    //create a rect including the cover and text of the song. 
-                    //(this way mouse over text should make a selection as well)
                     var songRect = new SRectF(tile.Rect.X, tile.Rect.Y, Rect.W, tile.Rect.H, tile.Rect.Z);
-                    if (tile.Texture != _CoverBGTexture && CHelper.IsInBounds(songRect, mouseEvent) && tile.Color.A != 0)
+                    if (i + _Offset < itemCount && CHelper.IsInBounds(songRect, mouseEvent))
                     {
                         somethingSelected = true;
                         _SelectionNr = i + _Offset;
@@ -944,12 +945,6 @@ namespace VocaluxeLib.Menu.SongMenu
                     rowBackground.Draw(EAspect.Stretch);
                 }
 
-                foreach (var tile in _Tiles)
-                {
-                    var aspect = tile.Texture != _CoverBGTexture ? EAspect.Crop : EAspect.Stretch;
-                    tile.Draw(aspect);
-                }
-
                 //highlight the text of the selected song
                 for (var i = 0; i < _Texts.Count; i++)
                 {
@@ -1017,11 +1012,8 @@ namespace VocaluxeLib.Menu.SongMenu
                     _DrawClipped(_CoverBGTexture, new SRectF(row.X, row.Y - 4f, row.W, row.H + 8f, row.Z + 0.05f), new SColorF(1f, 1f, 1f, 0.25f), EAspect.Stretch);
                 }
 
-                var rect = new SRectF(row.X, row.Y, row.H, row.H, row.Z);
-                _DrawClipped(_GetCoverTexture(index, isInCategory), rect, new SColorF(1f, 1f, 1f, 1f), EAspect.Crop);
-
                 _LayoutRowTexts(_ScrollText, _ScrollSubText, _ScrollSortText, row, index, isInCategory);
-                var visibleFraction = _GetVisibleFraction(rect);
+                var visibleFraction = _GetVisibleFraction(row);
 
                 _ScrollText.Alpha = visibleFraction;
                 _ScrollText.Draw();
@@ -1089,7 +1081,17 @@ namespace VocaluxeLib.Menu.SongMenu
 
         public override CStatic GetSelectedSongCover()
         {
-            return _Tiles.FirstOrDefault(tile => tile.Selected);
+            var selected = _Tiles.FirstOrDefault(tile => tile.Selected);
+            if (selected != null && CBase.Songs.IsInCategory())
+            {
+                var song = CBase.Songs.GetVisibleSong(_SelectionNr);
+                if (song != null)
+                {
+                    selected.Texture = song.CoverTextureSmallNoWait;
+                }
+            }
+
+            return selected;
         }
 
         public override bool IsMouseOverSelectedSong(SMouseEvent mEvent)
@@ -1216,7 +1218,6 @@ namespace VocaluxeLib.Menu.SongMenu
                 if (i + offset < itemCount)
                 {
                     _Tiles[i].Color = new SColorF(1f, 1f, 1f, 1f);
-                    _Tiles[i].Texture = _GetCoverTexture(i + offset, isInCategory);
                     _Texts[i].Text = _GetItemText(i + offset, isInCategory);
                 }
                 else
