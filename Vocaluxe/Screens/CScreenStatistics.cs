@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -16,8 +16,11 @@
 #endregion
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Vocaluxe.Base;
+using Vocaluxe.Lib.Database;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
 
@@ -57,6 +60,9 @@ namespace Vocaluxe.Screens
         private string[] _TextPlayerAverage;
 
         private int _SelectedTile;
+        private readonly object _OverviewLock = new object();
+        private int _LoadGeneration;
+        private SDBStatisticsOverview? _PendingOverview;
 
         public override EMusicType CurrentMusicType
         {
@@ -112,10 +118,34 @@ namespace Vocaluxe.Screens
             base.OnShow();
 
             _UpdateOverview();
-            _UpdateRecent();
-            _UpdateBest();
-            _UpdatePlayers();
             _SelectTile(_SelectedTile);
+
+            int generation;
+            lock (_OverviewLock)
+            {
+                _LoadGeneration++;
+                generation = _LoadGeneration;
+                _PendingOverview = null;
+            }
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    var overview = CDataBase.LoadStatisticsOverview(_NumRecent, _NumBest);
+                    lock (_OverviewLock)
+                    {
+                        if (_LoadGeneration == generation)
+                        {
+                            _PendingOverview = overview;
+                        }
+                    }
+                }
+                catch
+                {
+                    // Avoid unobserved task faults on transient DB errors
+                }
+            });
         }
 
         public override bool HandleInput(SKeyEvent keyEvent)
@@ -178,6 +208,23 @@ namespace Vocaluxe.Screens
 
         public override bool UpdateGame()
         {
+            SDBStatisticsOverview? overview = null;
+            lock (_OverviewLock)
+            {
+                if (_PendingOverview.HasValue)
+                {
+                    overview = _PendingOverview.Value;
+                    _PendingOverview = null;
+                }
+            }
+
+            if (overview.HasValue)
+            {
+                _UpdateRecent(overview.Value.RecentScores);
+                _UpdateBest(overview.Value.TopScores);
+                _UpdatePlayers(overview.Value.Players);
+            }
+
             return true;
         }
 
@@ -222,9 +269,9 @@ namespace Vocaluxe.Screens
             }
         }
 
-        private void _UpdateRecent()
+        private void _UpdateRecent(List<SDBStatisticsScore> scores)
         {
-            var scores = CDataBase.LoadRecentScores(_NumRecent);
+            scores = scores ?? new List<SDBStatisticsScore>();
             for (var i = 0; i < _NumRecent; i++)
             {
                 var isEntry = i < scores.Count;
@@ -244,11 +291,13 @@ namespace Vocaluxe.Screens
             }
         }
 
-        private void _UpdateBest()
+        private void _UpdateBest(List<SDBStatisticsScore>[] topScores)
         {
             for (var d = 0; d < _NumDifficulties; d++)
             {
-                var scores = CDataBase.LoadTopScores((EGameDifficulty)d, _NumBest);
+                var scores = topScores != null && d < topScores.Length && topScores[d] != null
+                    ? topScores[d]
+                    : new List<SDBStatisticsScore>();
                 for (var i = 0; i < _NumBest; i++)
                 {
                     var isEntry = i < scores.Count;
@@ -264,9 +313,9 @@ namespace Vocaluxe.Screens
             }
         }
 
-        private void _UpdatePlayers()
+        private void _UpdatePlayers(List<SDBPlayerStatistics> players)
         {
-            var players = CDataBase.LoadPlayerStatistics();
+            players = players ?? new List<SDBPlayerStatistics>();
             for (var i = 0; i < _NumPlayers; i++)
             {
                 var isEntry = i < players.Count;

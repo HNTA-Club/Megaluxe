@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -140,7 +140,7 @@ void main()
     FragColor = texture(Tex, vTexCoord) * vColor;
 }";
 
-        private readonly SDL_GLContextState* _Context;
+        private SDL_GLContextState* _Context;
         private int _FBO;
         private int _ResolveFBO;
         private int _ResolveTexture;
@@ -183,19 +183,38 @@ void main()
 
             CConfig.Config.Graphics.AAMode = (EAntiAliasingModes)samples;
 
-            _Context = SDL3.SDL_GL_CreateContext(_Window);
-            if (_Context == null)
+            try
             {
-                throw new Exception("Could not create an OpenGL 3.3 context: " + SDL3.SDL_GetError());
+                _Context = SDL3.SDL_GL_CreateContext(_Window);
+                if (_Context == null)
+                {
+                    throw new Exception("Could not create an OpenGL 3.3 context: " + SDL3.SDL_GetError());
+                }
+
+                SDL3.SDL_GL_MakeCurrent(_Window, _Context);
+                GL.LoadBindings(new CSdlBindingsContext());
+                CLog.Information("Renderer: OpenGL {Version} on {Renderer} ({Vendor})",
+                    CLog.Params(GL.GetString(StringName.Version), GL.GetString(StringName.Renderer), GL.GetString(StringName.Vendor)));
+                SDL3.SDL_GL_SetSwapInterval(CConfig.Config.Graphics.VSync == EOffOn.TR_CONFIG_ON ? 1 : 0);
+
+                _NonPowerOf2TextureSupported = true;
             }
+            catch
+            {
+                if (_Context != null)
+                {
+                    SDL3.SDL_GL_DestroyContext(_Context);
+                    _Context = null;
+                }
 
-            SDL3.SDL_GL_MakeCurrent(_Window, _Context);
-            GL.LoadBindings(new CSdlBindingsContext());
-            CLog.Information("Renderer: OpenGL {Version} on {Renderer} ({Vendor})",
-                CLog.Params(GL.GetString(StringName.Version), GL.GetString(StringName.Renderer), GL.GetString(StringName.Vendor)));
-            SDL3.SDL_GL_SetSwapInterval(CConfig.Config.Graphics.VSync == EOffOn.TR_CONFIG_ON ? 1 : 0);
+                if (_Window != null)
+                {
+                    SDL3.SDL_DestroyWindow(_Window);
+                    _Window = null;
+                }
 
-            _NonPowerOf2TextureSupported = true;
+                throw;
+            }
         }
 
         private static void _SetAttributes(int samples)

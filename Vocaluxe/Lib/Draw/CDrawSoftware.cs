@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -30,6 +30,7 @@ namespace Vocaluxe.Lib.Draw
     class CSoftwareTexture : CTextureBase
     {
         public readonly SKBitmap Bitmap;
+        private readonly SKPixmap _Pixmap;
         public readonly SKImage Image;
 
         public CSoftwareTexture(Size dataSize) : base(dataSize, dataSize)
@@ -40,7 +41,8 @@ namespace Vocaluxe.Lib.Draw
             }
 
             Bitmap = new SKBitmap(new SKImageInfo(dataSize.Width, dataSize.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul));
-            Image = SKImage.FromPixels(Bitmap.PeekPixels());
+            _Pixmap = Bitmap.PeekPixels();
+            Image = SKImage.FromPixels(_Pixmap);
         }
 
         public override bool IsLoaded
@@ -57,6 +59,7 @@ namespace Vocaluxe.Lib.Draw
 
             base.Dispose();
             Image?.Dispose();
+            _Pixmap?.Dispose();
             Bitmap?.Dispose();
         }
     }
