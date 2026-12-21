@@ -648,6 +648,14 @@ namespace Vocaluxe.Screens
                             }
 
                             break;
+
+                        case Keys.OemPeriod:
+                            if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
+                            {
+                                _ToggleDuetFilter();
+                            }
+
+                            break;
                     }
 
                     if (!_SearchActive)
@@ -1107,6 +1115,7 @@ namespace Vocaluxe.Screens
             if (_Sso.Selection.PartyMode)
             {
                 CSongs.Filter.AudioTrackFilter = EAudioTrackFilter.All;
+                CSongs.Filter.DuetFilter = EDuetOptions.All;
             }
             CSongs.Sort(_Sso.Sorting.SongSorting, _Sso.Sorting.Tabs, _Sso.Sorting.IgnoreArticles, _Sso.Sorting.SearchString, _Sso.Sorting.DuetOptions,
                 _Sso.Sorting.FilterPlaylistId);
@@ -1228,6 +1237,11 @@ namespace Vocaluxe.Screens
             else if (CSongs.Filter.AudioTrackFilter == EAudioTrackFilter.Vocals)
             {
                 categoryText = string.IsNullOrEmpty(categoryText) ? "[Vocals]" : categoryText + " [Vocals]";
+            }
+
+            if (CSongs.Filter.DuetFilter == EDuetOptions.Duets)
+            {
+                categoryText = string.IsNullOrEmpty(categoryText) ? "[Duets]" : categoryText + " [Duets]";
             }
 
             _Texts[_TextCategory].Text = categoryText;
@@ -2150,47 +2164,22 @@ namespace Vocaluxe.Screens
             _SongMenu.OnShow();
         }
 
-        private void _ToggleAudioTrackFilter()
+        private int _GetCurrentPreviewSongId()
         {
-            var oldSongId = -1;
             if (CSongs.IsInCategory)
             {
                 var previewNr = _SongMenu.GetPreviewSongNr();
                 if (previewNr >= 0 && previewNr < CSongs.VisibleSongs.Count)
                 {
-                    oldSongId = CSongs.VisibleSongs[previewNr].Id;
+                    return CSongs.VisibleSongs[previewNr].Id;
                 }
             }
 
-            EAudioTrackFilter next;
-            switch (CSongs.Filter.AudioTrackFilter)
-            {
-                case EAudioTrackFilter.All:
-                    next = EAudioTrackFilter.Instrumental;
-                    break;
-                case EAudioTrackFilter.Instrumental:
-                    var instCount = 0;
-                    var vocalsCount = 0;
-                    foreach (var s in CSongs.Songs)
-                    {
-                        if (s.HasInstrumental())
-                        {
-                            instCount++;
-                            if (s.HasVocals())
-                            {
-                                vocalsCount++;
-                            }
-                        }
-                    }
+            return -1;
+        }
 
-                    next = vocalsCount > 0 && vocalsCount < instCount ? EAudioTrackFilter.Vocals : EAudioTrackFilter.All;
-                    break;
-                default:
-                    next = EAudioTrackFilter.All;
-                    break;
-            }
-
-            CSongs.Filter.AudioTrackFilter = next;
+        private void _ApplyUserFilterChange(int oldSongId)
+        {
             _InfoSongId = -1;
             var matchCount = CSongs.Filter.FilteredSongs.Count;
 
@@ -2226,18 +2215,72 @@ namespace Vocaluxe.Screens
                 _SongMenu.OnShow();
             }
 
-            switch (next)
+            var activeFilters = new List<string>();
+            if (CSongs.Filter.AudioTrackFilter == EAudioTrackFilter.Instrumental)
             {
-                case EAudioTrackFilter.Instrumental:
-                    _ShowInfoText("Filter: Instrumental (" + matchCount + ")");
+                activeFilters.Add("Instrumental");
+            }
+            else if (CSongs.Filter.AudioTrackFilter == EAudioTrackFilter.Vocals)
+            {
+                activeFilters.Add("Instrumental + Vocals");
+            }
+
+            if (CSongs.Filter.DuetFilter == EDuetOptions.Duets)
+            {
+                activeFilters.Add("Duets");
+            }
+
+            if (activeFilters.Count == 0)
+            {
+                _ShowInfoText("Filter: Off (" + matchCount + ")");
+            }
+            else
+            {
+                _ShowInfoText("Filter: " + string.Join(" + ", activeFilters) + " (" + matchCount + ")");
+            }
+        }
+
+        private void _ToggleAudioTrackFilter()
+        {
+            var oldSongId = _GetCurrentPreviewSongId();
+
+            EAudioTrackFilter next;
+            switch (CSongs.Filter.AudioTrackFilter)
+            {
+                case EAudioTrackFilter.All:
+                    next = EAudioTrackFilter.Instrumental;
                     break;
-                case EAudioTrackFilter.Vocals:
-                    _ShowInfoText("Filter: Instrumental + Vocals (" + matchCount + ")");
+                case EAudioTrackFilter.Instrumental:
+                    var instCount = 0;
+                    var vocalsCount = 0;
+                    foreach (var s in CSongs.Songs)
+                    {
+                        if (s.HasInstrumental())
+                        {
+                            instCount++;
+                            if (s.HasVocals())
+                            {
+                                vocalsCount++;
+                            }
+                        }
+                    }
+
+                    next = vocalsCount > 0 && vocalsCount < instCount ? EAudioTrackFilter.Vocals : EAudioTrackFilter.All;
                     break;
                 default:
-                    _ShowInfoText("Filter: Off (" + matchCount + ")");
+                    next = EAudioTrackFilter.All;
                     break;
             }
+
+            CSongs.Filter.AudioTrackFilter = next;
+            _ApplyUserFilterChange(oldSongId);
+        }
+
+        private void _ToggleDuetFilter()
+        {
+            var oldSongId = _GetCurrentPreviewSongId();
+            CSongs.Filter.DuetFilter = CSongs.Filter.DuetFilter == EDuetOptions.Duets ? EDuetOptions.All : EDuetOptions.Duets;
+            _ApplyUserFilterChange(oldSongId);
         }
 
         private void _ApplyNewSearchFilter(string newFilterString)
