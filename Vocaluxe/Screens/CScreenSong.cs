@@ -1303,7 +1303,22 @@ namespace Vocaluxe.Screens
                 return;
             }
 
-            _Texts[_TextInfoPlayedValue].Text = song.NumPlayed.ToString();
+            if (string.Equals(_Texts[_TextInfoPlayed].Text, "TR_CONFIG_DIFFICULTY", StringComparison.Ordinal))
+            {
+                if (song.Difficulty.Overall >= 1.0f)
+                {
+                    _Texts[_TextInfoPlayedValue].Text = string.Empty;
+                    _Texts[_TextInfoPlayedValue].Visible = false;
+                }
+                else
+                {
+                    _Texts[_TextInfoPlayedValue].Text = "-";
+                }
+            }
+            else
+            {
+                _Texts[_TextInfoPlayedValue].Text = song.NumPlayed.ToString();
+            }
 
             lock (_InfoHighscoreLock)
             {

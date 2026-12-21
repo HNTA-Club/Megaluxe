@@ -401,6 +401,8 @@
     <ButtonTilePortrait>ButtonTilePortrait.png</ButtonTilePortrait>
     <CountdownDot>CountdownDot.png</CountdownDot>
     <InfoBar>InfoBar.png</InfoBar>
+    <SongMenuBar>SongMenuBar.png</SongMenuBar>
+    <SearchBarFlat>SearchBarFlat.png</SearchBarFlat>
     <InfoTile>InfoTile.png</InfoTile>
     <LyricsIcon>LyricsIcon.png</LyricsIcon>
     <NoAvatar>NoAvatar.png</NoAvatar>
