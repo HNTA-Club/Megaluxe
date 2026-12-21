@@ -17,7 +17,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using VocaluxeLib.Draw;
 using VocaluxeLib.PartyModes;
 using VocaluxeLib.Songs;
@@ -26,9 +28,15 @@ namespace VocaluxeLib.Menu.SongMenu
 {
     class CSongMenuClassicList : CSongMenuFramework
     {
+        private const int _CompactListLength = 16;
+        private const long _CoverDebounceMs = 50;
+        private const float _RowFontScale = 0.80f;
+        private const float _SortFontScale = 0.68f;
+
         private SRectF _ScrollRect;
         private List<CStatic> _Tiles;
         private List<CText> _Texts;
+        private List<CText> _SortTexts;
         private List<CStatic> _RowBackgrounds;
         private readonly CStatic _CoverBig;
         private readonly CStatic _TextBG;
@@ -39,6 +47,8 @@ namespace VocaluxeLib.Menu.SongMenu
         private readonly CStatic _MedleyTagIcon;
         private readonly CStatic _InstrumentalIcon;
         private readonly CStatic _VocalsIcon;
+        private readonly CStatic _ScrollBar;
+        private readonly CStatic _ScrollBarThumb;
 
         private CTextureRef _CoverBigBGTexture;
         private CTextureRef _CoverBGTexture;
@@ -62,6 +72,12 @@ namespace VocaluxeLib.Menu.SongMenu
         private float _Length = -1f;
         private int _LastKnownElements;
         private int _LastKnownCategory;
+        private ESongSorting _CurrentSorting = CBase.Config.GetSongSorting();
+        private EOffOn _LastKnownTabs = EOffOn.TR_CONFIG_OFF;
+
+        private int _CoverViewportGeneration;
+        private readonly Stopwatch _CoverRequestTimer = new Stopwatch();
+        private bool _CoverRequestPending;
 
         private bool _MouseWasInRect;
 
@@ -69,7 +85,7 @@ namespace VocaluxeLib.Menu.SongMenu
 
         public override float SelectedTileZoomFactor
         {
-            get { return 1.2f; }
+            get { return 1f; }
         }
 
         protected override int _SelectionNr
@@ -122,9 +138,9 @@ namespace VocaluxeLib.Menu.SongMenu
 
         public CSongMenuClassicList(SThemeSongMenu theme, int partyModeId) : base(theme, partyModeId)
         {
-            _ListLength = _Theme.SongMenuList.ListLength;
+            _ListLength = _CompactListLength;
             _SpaceW = _Theme.SongMenuList.SpaceW;
-            _SpaceH = _Theme.SongMenuList.SpaceH;
+            _SpaceH = 4f;
             _Artist = new CText(_Theme.SongMenuList.TextArtist, _PartyModeId);
             _Title = new CText(_Theme.SongMenuList.TextTitle, _PartyModeId);
             _SongLength = new CText(_Theme.SongMenuList.TextSongLength, _PartyModeId);
@@ -157,6 +173,16 @@ namespace VocaluxeLib.Menu.SongMenu
             _VocalsIcon = new CStatic(_Theme.SongMenuList.StaticVocalsIcon, _PartyModeId);
             _SubElements.AddRange(new IMenuElement[]
                 { _Artist, _Title, _SongLength, _SongYear, _SongDifficulty, _DuetIcon, _RapIcon, _VideoIcon, _MedleyCalcIcon, _MedleyTagIcon, _InstrumentalIcon, _VocalsIcon });
+
+            if (_Theme.SongMenuList.StaticScrollBar.HasValue)
+            {
+                _ScrollBar = new CStatic(_Theme.SongMenuList.StaticScrollBar.Value, _PartyModeId);
+            }
+
+            if (_Theme.SongMenuList.StaticScrollBarThumb.HasValue)
+            {
+                _ScrollBarThumb = new CStatic(_Theme.SongMenuList.StaticScrollBarThumb.Value, _PartyModeId);
+            }
         }
 
         private void _ReadSubTheme()
@@ -175,6 +201,16 @@ namespace VocaluxeLib.Menu.SongMenu
             _Theme.SongMenuList.StaticVocalsIcon = (SThemeStatic)_VocalsIcon.GetTheme();
             _Theme.SongMenuList.StaticTextBG = (SThemeStatic)_TextBG.GetTheme();
             _Theme.SongMenuList.StaticVideoIcon = (SThemeStatic)_VideoIcon.GetTheme();
+
+            if (_ScrollBar != null)
+            {
+                _Theme.SongMenuList.StaticScrollBar = (SThemeStatic)_ScrollBar.GetTheme();
+            }
+
+            if (_ScrollBarThumb != null)
+            {
+                _Theme.SongMenuList.StaticScrollBarThumb = (SThemeStatic)_ScrollBarThumb.GetTheme();
+            }
         }
 
         public override object GetTheme()
@@ -198,7 +234,11 @@ namespace VocaluxeLib.Menu.SongMenu
             _TileW = (int)((MaxRect.H - _SpaceH * (_ListLength - 1)) / _ListLength);
             _TileH = _TileW;
 
-            var _ListTextWidth = MaxRect.W - (_TileW + _SpaceW);
+            var textX = Rect.X + _TileW + 14f;
+            var rightEdge = Rect.Right - 12f;
+            var textW = Math.Max(60f, rightEdge - textX);
+            var fontH = _TileH * _RowFontScale;
+            var sortH = _TileH * _SortFontScale;
 
             _CoverBGTexture = CBase.Themes.GetSkinTexture(_Theme.CoverBackground, _PartyModeId);
             _CoverBigBGTexture = CBase.Themes.GetSkinTexture(_Theme.CoverBigBackground, _PartyModeId);
@@ -207,31 +247,32 @@ namespace VocaluxeLib.Menu.SongMenu
             _RowBackgrounds = new List<CStatic>();
             _Tiles = new List<CStatic>();
             _Texts = new List<CText>();
+            _SortTexts = new List<CText>();
 
             for (var i = 0; i < _ListLength; i++)
             {
                 //Create Cover
                 var y = Rect.Y + i * (_TileH + _SpaceH);
 
-                var bgHeight = _TileH + 8f;
-                var rowRect = new SRectF(Rect.X, y - 4f, Rect.W, bgHeight, Rect.Z + 0.05f);
+                var rowRect = new SRectF(Rect.X, y - 2f, Rect.W, _TileH + 4f, Rect.Z + 0.05f);
                 var rowBackground = new CStatic(_PartyModeId, _CoverBGTexture, _Color, rowRect);
                 rowBackground.Color = new SColorF(1f, 1f, 1f, 0f);
                 _RowBackgrounds.Add(rowBackground);
 
-                var rect = new SRectF(Rect.X, y, _TileW, _TileH, Rect.Z);
+                var rect = new SRectF(Rect.X + 4f, y + 1f, _TileW - 2f, _TileH - 2f, Rect.Z);
                 var tile = new CStatic(_PartyModeId, _CoverBGTexture, _Color, rect);
                 _Tiles.Add(tile);
 
                 //Create text
-                var textRect = new SRectF(MaxRect.X + (_TileW + _SpaceW), y, _ListTextWidth, _TileH, Rect.Z);
-
-                var text = new CText(textRect.X, textRect.Y, textRect.Z, textRect.H, textRect.W, EAlignment.Left, EStyle.Normal, "Normal", _Artist.Color, "");
-
-                text.MaxRect = new SRectF(text.MaxRect.X, text.MaxRect.Y, MaxRect.W + MaxRect.X - text.Rect.X - 5f, text.MaxRect.H, text.MaxRect.Z);
-
+                var text = new CText(textX, y + (_TileH - fontH) * 0.5f, Rect.Z, fontH, textW, EAlignment.Left, EStyle.Normal, "Normal", _Artist.Color, "");
                 text.ResizeAlign = EHAlignment.Center;
                 _Texts.Add(text);
+
+                //Create right-aligned sort value text
+                var sortColor = new SColorF(_Artist.Color.R, _Artist.Color.G, _Artist.Color.B, _Artist.Color.A * 0.78f);
+                var sortText = new CText(rightEdge, y + (_TileH - sortH) * 0.5f, Rect.Z, sortH, 110f, EAlignment.Right, EStyle.Normal, "Normal", sortColor, "");
+                sortText.ResizeAlign = EHAlignment.Center;
+                _SortTexts.Add(sortText);
             }
 
             _ScrollRect = CBase.Settings.GetRenderRect();
@@ -259,11 +300,92 @@ namespace VocaluxeLib.Menu.SongMenu
                     _RowBackgrounds[tileNr].Color = new SColorF(1f, 1f, 1f, 0.25f);
                 }
             }
+
+            _UpdateRowTextsLayout();
+        }
+
+        private void _UpdateRowTextsLayout()
+        {
+            if (_Texts == null || _SortTexts == null)
+            {
+                return;
+            }
+
+            var isInCategory = CBase.Songs.IsInCategory();
+            var itemCount = isInCategory ? CBase.Songs.GetNumSongsVisible() : CBase.Songs.GetNumCategories();
+            var showSortColumn = isInCategory && CBase.Songs.GetTabs() == EOffOn.TR_CONFIG_OFF;
+            var sortColW = showSortColumn ? Math.Min(CSongMenuSortDisplay.GetSortColumnWidth(_CurrentSorting), Rect.W * 0.30f) : 0f;
+            var ignoreArticles = CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON;
+
+            var textX = Rect.X + _TileW + 14f;
+            var rightEdge = Rect.Right - 12f;
+            var textW = sortColW > 0f ? Math.Max(60f, rightEdge - textX - sortColW - 14f) : Math.Max(60f, rightEdge - textX);
+            var fontH = _TileH * _RowFontScale;
+            var sortH = _TileH * _SortFontScale;
+
+            for (var i = 0; i < _Texts.Count; i++)
+            {
+                var rowY = Rect.Y + i * (_TileH + _SpaceH);
+                _Texts[i].Font.Height = fontH;
+                _Texts[i].MaxRect = new SRectF(textX, rowY + (_TileH - fontH) * 0.5f, textW, fontH, Rect.Z);
+
+                var index = i + _Offset;
+                if (index < itemCount && showSortColumn && sortColW > 0f)
+                {
+                    var song = CBase.Songs.GetVisibleSong(index);
+                    var sortValue = CSongMenuSortDisplay.GetSortValue(song, _CurrentSorting, ignoreArticles, out var accentColor);
+                    var isSelected = i < _Tiles.Count && _Tiles[i].Selected;
+
+                    _SortTexts[i].Font.Height = sortH;
+                    _SortTexts[i].MaxRect = new SRectF(rightEdge, rowY + (_TileH - sortH) * 0.5f, sortColW, sortH, Rect.Z);
+                    _SortTexts[i].Color = accentColor.HasValue
+                        ? new SColorF(accentColor.Value.R, accentColor.Value.G, accentColor.Value.B, isSelected ? 1f : 0.85f)
+                        : new SColorF(_Artist.Color.R, _Artist.Color.G, _Artist.Color.B, _Artist.Color.A * (isSelected ? 0.95f : 0.78f));
+                    _SortTexts[i].Text = sortValue;
+                }
+                else
+                {
+                    _SortTexts[i].Text = "";
+                }
+            }
+        }
+
+        private void _ScheduleVisibleCovers()
+        {
+            var generation = Volatile.Read(ref _CoverViewportGeneration);
+            if (!CBase.Songs.IsInCategory())
+            {
+                return;
+            }
+
+            var itemCount = CBase.Songs.GetNumSongsVisible();
+            var start = Math.Max(0, _Offset - 2);
+            var end = Math.Min(itemCount - 1, _Offset + _ListLength + 1);
+            for (var idx = start; idx <= end; idx++)
+            {
+                var song = CBase.Songs.GetVisibleSong(idx);
+                song?.RequestSmallCover(generation, () => Volatile.Read(ref _CoverViewportGeneration));
+            }
         }
 
         public override void Update(SScreenSongOptions songOptions)
         {
+            var sortChanged = _CurrentSorting != songOptions.Sorting.SongSorting || _LastKnownTabs != songOptions.Sorting.Tabs;
+            _CurrentSorting = songOptions.Sorting.SongSorting;
+            _LastKnownTabs = songOptions.Sorting.Tabs;
+
             base.Update(songOptions);
+
+            if (sortChanged)
+            {
+                _UpdateList(true);
+            }
+
+            if (_CoverRequestPending && _CoverRequestTimer.ElapsedMilliseconds >= _CoverDebounceMs)
+            {
+                _CoverRequestPending = false;
+                _ScheduleVisibleCovers();
+            }
 
             if (songOptions.Selection.RandomOnly)
             {
@@ -606,16 +728,17 @@ namespace VocaluxeLib.Menu.SongMenu
                 var i = 0;
                 var somethingSelected = false;
 
+                var isInCategory = CBase.Songs.IsInCategory();
+                var itemCount = isInCategory ? CBase.Songs.GetNumSongsVisible() : CBase.Songs.GetNumCategories();
+
                 foreach (var tile in _Tiles)
                 {
-                    //create a rect including the cover and text of the song. 
-                    //(this way mouse over text should make a selection as well)
-                    var songRect = new SRectF(tile.Rect.X, tile.Rect.Y, Rect.W, tile.Rect.H, tile.Rect.Z);
-                    if (tile.Texture != _CoverBGTexture && CHelper.IsInBounds(songRect, mouseEvent) && tile.Color.A != 0)
+                    var songRect = new SRectF(Rect.X, tile.Rect.Y, Rect.W, _TileH, tile.Rect.Z);
+                    if (i + _Offset < itemCount && CHelper.IsInBounds(songRect, mouseEvent))
                     {
                         somethingSelected = true;
                         _SelectionNr = i + _Offset;
-                        if (!CBase.Songs.IsInCategory())
+                        if (!isInCategory)
                         {
                             _PreviewNr = i + _Offset;
                         }
@@ -697,41 +820,21 @@ namespace VocaluxeLib.Menu.SongMenu
                     var currentSong = CBase.Songs.GetVisibleSong(t + _Offset);
                     if (currentSong != null)
                     {
-                        tile.Texture = currentSong.CoverTextureSmallNoWait;
+                        tile.Texture = currentSong.TryGetLoadedSmallCover() ?? _CoverBGTexture;
                     }
                 }
 
-                if (tile.Selected)
-                {
-                    tile.Draw(EAspect.Crop, SelectedTileZoomFactor, -0.1f);
-                }
-                else
-                {
-                    var aspect = tile.Texture != _CoverBGTexture ? EAspect.Crop : EAspect.Stretch;
-                    tile.Draw(aspect);
-                }
+                var aspect = tile.Texture != _CoverBGTexture ? EAspect.Crop : EAspect.Stretch;
+                tile.Draw(aspect);
             }
 
-            //highlight the text of the selected song
-            var i = 0;
-            foreach (var text in _Texts)
+            for (var i = 0; i < _Texts.Count; i++)
             {
-                if (i < _Tiles.Count && _Tiles[i].Selected)
-                {
-                    text.Font.Style = EStyle.Bold;
-                }
-                else if (i < _Tiles.Count)
-                {
-                    text.Font.Style = EStyle.Normal;
-                }
-                else
-                {
-                    text.Text = "";
-                }
-
-                text.Draw();
-                i++;
+                _Texts[i].Draw();
+                _SortTexts[i].Draw();
             }
+
+            _DrawScrollBar(_ScrollBar, _ScrollBarThumb, _Theme.SongMenuList.TileRect, _Offset, _ListLength, itemCount);
 
             if (!PreviewVisible)
             {
@@ -770,7 +873,17 @@ namespace VocaluxeLib.Menu.SongMenu
 
         public override CStatic GetSelectedSongCover()
         {
-            return _Tiles.FirstOrDefault(tile => tile.Selected);
+            var selected = _Tiles.FirstOrDefault(tile => tile.Selected);
+            if (selected != null && selected.Texture == _CoverBGTexture && CBase.Songs.IsInCategory())
+            {
+                var song = CBase.Songs.GetVisibleSong(_SelectionNr);
+                if (song != null)
+                {
+                    selected.Texture = song.CoverTextureSmallNoWait;
+                }
+            }
+
+            return selected;
         }
 
         public override bool IsMouseOverSelectedSong(SMouseEvent mEvent)
@@ -782,7 +895,8 @@ namespace VocaluxeLib.Menu.SongMenu
                     continue;
                 }
 
-                return CHelper.IsInBounds(_Tiles[i].Rect, mEvent) || CHelper.IsInBounds(_Texts[i].Rect, mEvent);
+                var tileRect = _Tiles[i].Rect;
+                return CHelper.IsInBounds(new SRectF(Rect.X, tileRect.Y, Rect.W, _TileH, tileRect.Z), mEvent);
             }
 
             return false;
@@ -884,6 +998,8 @@ namespace VocaluxeLib.Menu.SongMenu
                 return;
             }
 
+            Interlocked.Increment(ref _CoverViewportGeneration);
+
             for (var i = 0; i < _Tiles.Count; i++)
             {
                 if (i + offset < itemCount)
@@ -892,7 +1008,7 @@ namespace VocaluxeLib.Menu.SongMenu
                     if (isInCategory)
                     {
                         var currentSong = CBase.Songs.GetVisibleSong(i + offset);
-                        _Tiles[i].Texture = currentSong.CoverTextureSmallNoWait;
+                        _Tiles[i].Texture = currentSong.TryGetLoadedSmallCover() ?? _CoverBGTexture;
 
                         if (CBase.Config.GetSongSorting() == ESongSorting.TR_CONFIG_TITLE_LETTER)
                         {
@@ -917,11 +1033,30 @@ namespace VocaluxeLib.Menu.SongMenu
                     _Tiles[i].Texture = _CoverBGTexture;
                     _Tiles[i].Color.A = 0;
                     _Texts[i].Text = "";
+                    _SortTexts[i].Text = "";
                 }
             }
 
             _Offset = offset;
             _UpdateTileSelection();
+
+            if (isInCategory)
+            {
+                if (force)
+                {
+                    _CoverRequestPending = false;
+                    _ScheduleVisibleCovers();
+                }
+                else
+                {
+                    _CoverRequestTimer.Restart();
+                    _CoverRequestPending = true;
+                }
+            }
+            else
+            {
+                _CoverRequestPending = false;
+            }
         }
 
         public override void LoadSkin()
@@ -934,6 +1069,8 @@ namespace VocaluxeLib.Menu.SongMenu
             // Those are drawn seperately so they are not in the above list
             _CoverBig.LoadSkin();
             _TextBG.LoadSkin();
+            _ScrollBar?.LoadSkin();
+            _ScrollBarThumb?.LoadSkin();
 
             base.LoadSkin();
         }

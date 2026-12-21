@@ -375,11 +375,6 @@ namespace VocaluxeLib.Menu.SongMenu
             artist.Text = _GetItemSubTitle(index, isInCategory);
         }
 
-        private static string _GetFirstLetter(string value)
-        {
-            return string.IsNullOrEmpty(value) || !char.IsLetter(value, 0) ? "#" : char.ToUpperInvariant(value[0]).ToString();
-        }
-
         private string _GetItemSortValue(int index, bool isInCategory, out SColorF? accentColor)
         {
             accentColor = null;
@@ -389,82 +384,7 @@ namespace VocaluxeLib.Menu.SongMenu
             }
 
             var song = CBase.Songs.GetVisibleSong(index);
-            if (song == null)
-            {
-                return "";
-            }
-
-            switch (_CurrentSorting)
-            {
-                case ESongSorting.TR_CONFIG_NONE:
-                    return "";
-                case ESongSorting.TR_CONFIG_FOLDER:
-                    return song.FolderName ?? "";
-                case ESongSorting.TR_CONFIG_ARTIST:
-                case ESongSorting.TR_CONFIG_ARTIST_LETTER:
-                    return _GetFirstLetter(CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON ? song.ArtistSorting : song.Artist);
-                case ESongSorting.TR_CONFIG_TITLE_LETTER:
-                    return _GetFirstLetter(CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON ? song.TitleSorting : song.Title);
-                case ESongSorting.TR_CONFIG_EDITION:
-                    return string.Join(", ", song.Editions);
-                case ESongSorting.TR_CONFIG_GENRE:
-                    return string.Join(", ", song.Genres);
-                case ESongSorting.TR_CONFIG_LANGUAGE:
-                    return string.Join(", ", song.Languages);
-                case ESongSorting.TR_CONFIG_YEAR:
-                case ESongSorting.TR_CONFIG_DECADE:
-                    return song.Year ?? "";
-                case ESongSorting.TR_CONFIG_DATEADDED:
-                    return song.DateAdded.Ticks > 1 ? song.DateAdded.ToString("yyyy-MM-dd") : "-";
-                case ESongSorting.TR_CONFIG_TAGS:
-                    return string.Join(", ", song.Tags);
-                case ESongSorting.TR_CONFIG_NUMPLAYED:
-                    return song.NumPlayed.ToString();
-                case ESongSorting.TR_CONFIG_CREATOR:
-                    return string.Join(", ", song.Creators);
-                case ESongSorting.TR_CONFIG_ENCODING:
-                    return song.Encoding != null ? song.Encoding.WebName : "";
-                case ESongSorting.TR_CONFIG_LASTPLAYED:
-                    return song.LastPlayed.Ticks > 1 ? song.LastPlayed.ToString("yyyy-MM-dd") : "-";
-                case ESongSorting.TR_CONFIG_HIGHSCORE:
-                    return song.HighScore > 0 ? song.HighScore.ToString() : "-";
-                case ESongSorting.TR_CONFIG_DIFFICULTY:
-                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
-                    {
-                        return "-";
-                    }
-
-                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Overall);
-                    return "★ " + song.Difficulty.Overall.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-                case ESongSorting.TR_CONFIG_DIFFICULTY_AGILITY:
-                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
-                    {
-                        return "-";
-                    }
-
-                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Agility);
-                    return "★ " + song.Difficulty.Agility.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-                case ESongSorting.TR_CONFIG_DIFFICULTY_RANGE:
-                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
-                    {
-                        return "-";
-                    }
-
-                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Range);
-                    return "★ " + song.Difficulty.Range.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-                case ESongSorting.TR_CONFIG_DIFFICULTY_PACE:
-                    if (!song.Difficulty.IsRankedForSort(_CurrentSorting))
-                    {
-                        return "-";
-                    }
-
-                    accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Pace);
-                    return "★ " + song.Difficulty.Pace.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-                case ESongSorting.TR_CONFIG_LENGTH:
-                    return CSong.FormatDuration(song.EstimatedLength);
-                default:
-                    return "";
-            }
+            return CSongMenuSortDisplay.GetSortValue(song, _CurrentSorting, CBase.Config.GetIgnoreArticles() == EOffOn.TR_CONFIG_ON, out accentColor);
         }
 
         private void _UpdateRowLayout()

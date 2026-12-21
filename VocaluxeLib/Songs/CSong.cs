@@ -139,6 +139,70 @@ namespace VocaluxeLib.Songs
             }
         }
 
+        public CTextureRef TryGetLoadedSmallCover()
+        {
+            var cover = _CoverTextureSmall;
+            if (cover != null)
+            {
+                Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+            }
+
+            return cover;
+        }
+
+        public void RequestSmallCover(int generation, Func<int> getCurrentGeneration)
+        {
+            var cover = _CoverTextureSmall;
+            if (cover != null)
+            {
+                Volatile.Write(ref _CoverLastUsedTick, Environment.TickCount64);
+                return;
+            }
+
+            if (getCurrentGeneration != null && generation != getCurrentGeneration())
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _CoverLoadingStarted, 1, 0) != 0)
+            {
+                return;
+            }
+
+            Task.Run(() =>
+            {
+                if (getCurrentGeneration != null && generation != getCurrentGeneration())
+                {
+                    Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                    return;
+                }
+
+                _CoverLoadSemaphore.Wait();
+                try
+                {
+                    if (getCurrentGeneration != null && generation != getCurrentGeneration())
+                    {
+                        Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                        return;
+                    }
+
+                    LoadSmallCover();
+                }
+                catch (Exception e)
+                {
+                    CLog.Error(e, "Error loading cover for {SongFileName}: {ExceptionMessage}", CLog.Params(FileName, e.Message));
+                    if (Interlocked.Increment(ref _CoverLoadFailures) < 2)
+                    {
+                        Interlocked.Exchange(ref _CoverLoadingStarted, 0);
+                    }
+                }
+                finally
+                {
+                    _CoverLoadSemaphore.Release();
+                }
+            });
+        }
+
         public CTextureRef CoverTextureSmallNoWait
         {
             get
