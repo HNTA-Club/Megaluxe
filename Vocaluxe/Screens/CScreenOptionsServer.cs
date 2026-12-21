@@ -160,6 +160,10 @@ namespace Vocaluxe.Screens
                 {
                     CGraphics.ShowPopup(EPopupScreens.PopupServerQR);
                 }
+                else
+                {
+                    _SaveConfig();
+                }
             }
 
             return true;

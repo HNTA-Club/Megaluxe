@@ -239,6 +239,22 @@ namespace Vocaluxe.Base
             return res;
         }
 
+        private int _SortByLength(CSongPointer s1, CSongPointer s2)
+        {
+            int res = CSongs.Songs[s1.SongId].EstimatedLength.CompareTo(CSongs.Songs[s2.SongId].EstimatedLength);
+            if (res == 0)
+            {
+                if (_IgnoreArticles == EOffOn.TR_CONFIG_ON)
+                {
+                    res = String.Compare(CSongs.Songs[s1.SongId].ArtistSorting, CSongs.Songs[s2.SongId].ArtistSorting, StringComparison.CurrentCultureIgnoreCase);
+                    return res != 0 ? res : String.Compare(CSongs.Songs[s1.SongId].TitleSorting, CSongs.Songs[s2.SongId].TitleSorting, StringComparison.CurrentCultureIgnoreCase);
+                }
+                res = String.Compare(CSongs.Songs[s1.SongId].Artist, CSongs.Songs[s2.SongId].Artist, StringComparison.CurrentCultureIgnoreCase);
+                return res != 0 ? res : String.Compare(CSongs.Songs[s1.SongId].Title, CSongs.Songs[s2.SongId].Title, StringComparison.CurrentCultureIgnoreCase);
+            }
+            return res;
+        }
+
         private static bool _HasDefaultDescendingSort(ESongSorting sorting)
         {
             return sorting == ESongSorting.TR_CONFIG_DATEADDED ||
@@ -317,6 +333,9 @@ namespace Vocaluxe.Base
                 case ESongSorting.TR_CONFIG_DIFFICULTY_PACE:
                     value = song.Difficulty.Pace.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
                     break;
+                case ESongSorting.TR_CONFIG_LENGTH:
+                    value = ((int)Math.Round(song.EstimatedLength)).ToString();
+                    break;
                 default:
                     Debug.Assert(false, "Forgot sorting option");
                     break;
@@ -379,6 +398,9 @@ namespace Vocaluxe.Base
                     break;
                 case ESongSorting.TR_CONFIG_DIFFICULTY_PACE:
                     sortList.Sort(_SortByPace);
+                    break;
+                case ESongSorting.TR_CONFIG_LENGTH:
+                    sortList.Sort(_SortByLength);
                     break;
                 default:
                     sortList.Sort(_SortByFieldArtistTitle);

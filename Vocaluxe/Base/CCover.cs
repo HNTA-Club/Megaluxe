@@ -336,6 +336,7 @@ namespace Vocaluxe.Base
                 case ESongSorting.TR_CONFIG_DIFFICULTY_AGILITY:
                 case ESongSorting.TR_CONFIG_DIFFICULTY_RANGE:
                 case ESongSorting.TR_CONFIG_DIFFICULTY_PACE:
+                case ESongSorting.TR_CONFIG_LENGTH:
                     return ECoverGeneratorType.Default;
                 default:
                     throw new ArgumentOutOfRangeException("sorting");

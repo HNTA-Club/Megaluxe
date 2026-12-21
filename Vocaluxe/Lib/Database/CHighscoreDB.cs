@@ -48,6 +48,13 @@ namespace Vocaluxe.Lib.Database
         public int BestScore;
     }
 
+    public struct SDBStatisticsOverview
+    {
+        public List<SDBStatisticsScore> RecentScores;
+        public List<SDBStatisticsScore>[] TopScores;
+        public List<SDBPlayerStatistics> Players;
+    }
+
     public class CHighscoreDB : CDatabaseBase
     {
         private struct SData
@@ -642,9 +649,20 @@ namespace Vocaluxe.Lib.Database
             return _LoadStatisticsScores(count, difficulty);
         }
 
-        private List<SDBStatisticsScore> _LoadStatisticsScores(int count, EGameDifficulty? difficulty)
+        public SDBStatisticsOverview LoadStatisticsOverview(int recentCount, int topCount)
         {
-            var scores = new List<SDBStatisticsScore>();
+            var overview = new SDBStatisticsOverview
+            {
+                RecentScores = new List<SDBStatisticsScore>(),
+                TopScores = new[]
+                {
+                    new List<SDBStatisticsScore>(),
+                    new List<SDBStatisticsScore>(),
+                    new List<SDBStatisticsScore>()
+                },
+                Players = new List<SDBPlayerStatistics>()
+            };
+
             using (var connection = new SqliteConnection())
             {
                 connection.ConnectionString = "Data Source=" + _FilePath;
@@ -655,34 +673,67 @@ namespace Vocaluxe.Lib.Database
                 }
                 catch (Exception)
                 {
-                    return scores;
+                    return overview;
                 }
 
-                using (var command = new SqliteCommand())
+                overview.RecentScores = _ReadStatisticsScores(connection, recentCount, null);
+                for (var d = 0; d < overview.TopScores.Length; d++)
                 {
-                    command.Connection = connection;
-                    command.CommandText = difficulty.HasValue ? _TopScoresQuery : _RecentScoresQuery;
-                    command.Parameters.AddWithValue("@Count", count);
-                    if (difficulty.HasValue)
-                    {
-                        command.Parameters.AddWithValue("@Difficulty", (int)difficulty.Value);
-                    }
+                    overview.TopScores[d] = _ReadStatisticsScores(connection, topCount, (EGameDifficulty)d);
+                }
 
-                    using (var reader = command.ExecuteReader())
+                overview.Players = _ReadPlayerStatistics(connection);
+            }
+
+            return overview;
+        }
+
+        private List<SDBStatisticsScore> _LoadStatisticsScores(int count, EGameDifficulty? difficulty)
+        {
+            using (var connection = new SqliteConnection())
+            {
+                connection.ConnectionString = "Data Source=" + _FilePath;
+
+                try
+                {
+                    connection.Open();
+                }
+                catch (Exception)
+                {
+                    return new List<SDBStatisticsScore>();
+                }
+
+                return _ReadStatisticsScores(connection, count, difficulty);
+            }
+        }
+
+        private List<SDBStatisticsScore> _ReadStatisticsScores(SqliteConnection connection, int count, EGameDifficulty? difficulty)
+        {
+            var scores = new List<SDBStatisticsScore>();
+            using (var command = new SqliteCommand())
+            {
+                command.Connection = connection;
+                command.CommandText = difficulty.HasValue ? _TopScoresQuery : _RecentScoresQuery;
+                command.Parameters.AddWithValue("@Count", count);
+                if (difficulty.HasValue)
+                {
+                    command.Parameters.AddWithValue("@Difficulty", (int)difficulty.Value);
+                }
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
                     {
-                        while (reader.Read())
+                        scores.Add(new SDBStatisticsScore
                         {
-                            scores.Add(new SDBStatisticsScore
-                            {
-                                Artist = reader.GetString(0),
-                                Title = reader.GetString(1),
-                                PlayerName = reader.GetString(2),
-                                Score = reader.GetInt32(3),
-                                Date = _SafeDateTimeFromTicks(reader.GetInt64(4), DateTime.MinValue, DateTimeKind.Local),
-                                Difficulty = (EGameDifficulty)reader.GetInt32(5),
-                                Duet = reader.GetInt32(6) != 0
-                            });
-                        }
+                            Artist = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                            Title = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                            PlayerName = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                            Score = reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
+                            Date = reader.IsDBNull(4) ? DateTime.MinValue : _SafeDateTimeFromTicks(reader.GetInt64(4), DateTime.MinValue, DateTimeKind.Local),
+                            Difficulty = reader.IsDBNull(5) ? EGameDifficulty.TR_CONFIG_EASY : (EGameDifficulty)reader.GetInt32(5),
+                            Duet = !reader.IsDBNull(6) && reader.GetInt32(6) != 0
+                        });
                     }
                 }
             }
@@ -692,7 +743,6 @@ namespace Vocaluxe.Lib.Database
 
         public List<SDBPlayerStatistics> LoadPlayerStatistics()
         {
-            var players = new List<SDBPlayerStatistics>();
             using (var connection = new SqliteConnection())
             {
                 connection.ConnectionString = "Data Source=" + _FilePath;
@@ -703,28 +753,34 @@ namespace Vocaluxe.Lib.Database
                 }
                 catch (Exception)
                 {
-                    return players;
+                    return new List<SDBPlayerStatistics>();
                 }
 
-                using (var command = new SqliteCommand())
-                {
-                    command.Connection = connection;
-                    command.CommandText = "SELECT PlayerName, COUNT(*), SUM(Duet), AVG(Score), MAX(Score) FROM Scores " +
-                                          "GROUP BY PlayerName ORDER BY COUNT(*) DESC, AVG(Score) DESC";
+                return _ReadPlayerStatistics(connection);
+            }
+        }
 
-                    using (var reader = command.ExecuteReader())
+        private static List<SDBPlayerStatistics> _ReadPlayerStatistics(SqliteConnection connection)
+        {
+            var players = new List<SDBPlayerStatistics>();
+            using (var command = new SqliteCommand())
+            {
+                command.Connection = connection;
+                command.CommandText = "SELECT PlayerName, COUNT(*), SUM(Duet), AVG(Score), MAX(Score) FROM Scores " +
+                                      "GROUP BY PlayerName ORDER BY COUNT(*) DESC, AVG(Score) DESC";
+
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
                     {
-                        while (reader.Read())
+                        players.Add(new SDBPlayerStatistics
                         {
-                            players.Add(new SDBPlayerStatistics
-                            {
-                                PlayerName = reader.GetString(0),
-                                NumSongs = reader.GetInt32(1),
-                                NumDuets = reader.GetInt32(2),
-                                AverageScore = reader.GetDouble(3),
-                                BestScore = reader.GetInt32(4)
-                            });
-                        }
+                            PlayerName = reader.IsDBNull(0) ? "" : reader.GetString(0),
+                            NumSongs = reader.IsDBNull(1) ? 0 : reader.GetInt32(1),
+                            NumDuets = reader.IsDBNull(2) ? 0 : reader.GetInt32(2),
+                            AverageScore = reader.IsDBNull(3) ? 0.0 : reader.GetDouble(3),
+                            BestScore = reader.IsDBNull(4) ? 0 : reader.GetInt32(4)
+                        });
                     }
                 }
             }

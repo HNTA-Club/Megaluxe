@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -118,9 +118,11 @@ namespace Vocaluxe.Base
         {
             var start = 0;
             SKTypeface current = null;
-            for (var i = 0; i < text.Length; i++)
+            for (var i = 0; i < text.Length;)
             {
-                var typeface = CFonts.GetTypeface(font, text[i]);
+                var isPair = char.IsSurrogatePair(text, i);
+                var codePoint = isPair ? char.ConvertToUtf32(text, i) : text[i];
+                var typeface = CFonts.GetTypeface(font, codePoint);
                 if (current != null && typeface != current)
                 {
                     yield return (text.Substring(start, i - start), current);
@@ -128,6 +130,7 @@ namespace Vocaluxe.Base
                 }
 
                 current = typeface;
+                i += isPair ? 2 : 1;
             }
 
             if (current != null)

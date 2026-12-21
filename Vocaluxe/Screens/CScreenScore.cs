@@ -204,11 +204,17 @@ namespace Vocaluxe.Screens
 
             _SetVisibility();
             _UpdateRatings();
+        }
+
+        public override void OnShowFinish()
+        {
+            base.OnShowFinish();
 
             var lastSong = CGame.GetSong(CGame.NumRounds - 1);
             if (lastSong != null)
             {
                 CBackgroundMusic.LoadPreview(lastSong);
+                CSound.SetGlobalVolume(CConfig.GetVolumeByType(CurrentMusicType));
             }
         }
 

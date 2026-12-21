@@ -21,6 +21,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
 using SkiaSharp;
 using VocaluxeLib;
 using VocaluxeLib.Log;
@@ -84,7 +85,7 @@ namespace Vocaluxe.Base.Fonts
         /// <param name="color">The text color</param>
         public static void DrawText(string text, CFont font, float x, float y, float z, SColorF color, bool allMonitors = true)
         {
-            if (font.Height <= 0f || text == "")
+            if (font.Height <= 0f || string.IsNullOrEmpty(text))
             {
                 return;
             }
@@ -92,16 +93,16 @@ namespace Vocaluxe.Base.Fonts
             var fontStyle = _GetFontStyle(font);
 
             var dx = x;
-            foreach (var chr in text)
+            foreach (var rune in text.EnumerateRunes())
             {
-                fontStyle.DrawGlyph(chr, font.Height, dx, y, z, color, allMonitors);
-                dx += fontStyle.GetWidth(chr, font.Height);
+                fontStyle.DrawGlyph(rune.Value, font.Height, dx, y, z, color, allMonitors);
+                dx += fontStyle.GetWidth(rune.Value, font.Height);
             }
         }
 
         public static void DrawTextReflection(string text, CFont font, float x, float y, float z, SColorF color, float rspace, float rheight)
         {
-            if (font.Height <= 0f || text == "")
+            if (font.Height <= 0f || string.IsNullOrEmpty(text))
             {
                 return;
             }
@@ -109,16 +110,16 @@ namespace Vocaluxe.Base.Fonts
             var fontStyle = _GetFontStyle(font);
 
             var dx = x;
-            foreach (var chr in text)
+            foreach (var rune in text.EnumerateRunes())
             {
-                fontStyle.DrawGlyphReflection(chr, font.Height, dx, y, z, color, rspace, rheight);
-                dx += fontStyle.GetWidth(chr, font.Height);
+                fontStyle.DrawGlyphReflection(rune.Value, font.Height, dx, y, z, color, rspace, rheight);
+                dx += fontStyle.GetWidth(rune.Value, font.Height);
             }
         }
 
         public static void DrawText(string text, CFont font, float x, float y, float z, SColorF color, float begin, float end)
         {
-            if (font.Height <= 0f || text == "")
+            if (font.Height <= 0f || string.IsNullOrEmpty(text))
             {
                 return;
             }
@@ -135,9 +136,14 @@ namespace Vocaluxe.Base.Fonts
 
             var fontStyle = _GetFontStyle(font);
 
-            foreach (var chr in text)
+            foreach (var rune in text.EnumerateRunes())
             {
-                var w2 = fontStyle.GetWidth(chr, font.Height);
+                var w2 = fontStyle.GetWidth(rune.Value, font.Height);
+                if (w2 <= 0f)
+                {
+                    continue;
+                }
+
                 var b = (xStart - xCur) / w2;
 
                 if (b < 1f)
@@ -155,7 +161,7 @@ namespace Vocaluxe.Base.Fonts
                             e = 1f;
                         }
 
-                        fontStyle.DrawGlyph(chr, font.Height, xCur, y, z, color, b, e);
+                        fontStyle.DrawGlyph(rune.Value, font.Height, xCur, y, z, color, b, e);
                     }
                 }
 
@@ -181,7 +187,12 @@ namespace Vocaluxe.Base.Fonts
 
         public static SKTypeface GetTypeface(CFont font, char chr)
         {
-            return _GetFontStyle(font).GetTypeface(chr);
+            return _GetFontStyle(font).GetTypeface((int)chr);
+        }
+
+        public static SKTypeface GetTypeface(CFont font, int codePoint)
+        {
+            return _GetFontStyle(font).GetTypeface(codePoint);
         }
 
         public static float GetOutlineSize(CFont font)
@@ -215,14 +226,40 @@ namespace Vocaluxe.Base.Fonts
 
         public static float GetTextWidth(string text, CFont font)
         {
+            if (string.IsNullOrEmpty(text))
+            {
+                return 0f;
+            }
+
             var fontStyle = _GetFontStyle(font);
-            return text.Sum(chr => fontStyle.GetWidth(chr, font.Height));
+            var width = 0f;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                width += fontStyle.GetWidth(rune.Value, font.Height);
+            }
+
+            return width;
         }
 
         public static float GetTextHeight(string text, CFont font)
         {
+            if (string.IsNullOrEmpty(text))
+            {
+                return 0f;
+            }
+
             var fontStyle = _GetFontStyle(font);
-            return text == "" ? 0 : text.Select(chr => fontStyle.GetHeight(chr, font.Height)).Max();
+            var maxHeight = 0f;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var h = fontStyle.GetHeight(rune.Value, font.Height);
+                if (h > maxHeight)
+                {
+                    maxHeight = h;
+                }
+            }
+
+            return maxHeight;
         }
 
         private static int _GetFontIndex(string fontName)
@@ -401,10 +438,10 @@ namespace Vocaluxe.Base.Fonts
             {
                 foreach (var chr in text)
                 {
-                    fontFamily.Normal.GetOrAddGlyph(chr, -1);
-                    fontFamily.Bold.GetOrAddGlyph(chr, -1);
-                    fontFamily.Italic.GetOrAddGlyph(chr, -1);
-                    fontFamily.BoldItalic.GetOrAddGlyph(chr, -1);
+                    fontFamily.Normal.GetOrAddGlyph((int)chr, -1);
+                    fontFamily.Bold.GetOrAddGlyph((int)chr, -1);
+                    fontFamily.Italic.GetOrAddGlyph((int)chr, -1);
+                    fontFamily.BoldItalic.GetOrAddGlyph((int)chr, -1);
                 }
             }
         }

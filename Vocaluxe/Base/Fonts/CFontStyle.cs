@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -27,16 +27,20 @@ namespace Vocaluxe.Base.Fonts
 {
     class CFontStyle : IDisposable
     {
+        private const int _MaxCachedGlyphs = 1024;
+
         private readonly string _FilePath;
         public readonly float Outline; //0..1, 0=not outline 1=100% outline
         public readonly SColorF OutlineColor;
         private readonly float _MaxGlyphHeight;
-        private readonly Dictionary<char, CGlyph> _Glyphs = new Dictionary<char, CGlyph>();
+        private readonly Dictionary<int, (CGlyph Glyph, LinkedListNode<int> Node)> _Glyphs = new Dictionary<int, (CGlyph, LinkedListNode<int>)>();
+        private readonly LinkedList<int> _GlyphLru = new LinkedList<int>();
         private readonly object _TypefaceLock = new object();
         private SKTypeface _Typeface;
         private bool _TypefaceLoaded;
-        private readonly Dictionary<char, SKTypeface> _FallbackTypefaces = new Dictionary<char, SKTypeface>();
-        private readonly Dictionary<string, SKTypeface> _FallbackFamilies = new Dictionary<string, SKTypeface>();
+        private readonly Dictionary<int, SKTypeface> _FallbackTypefaces = new Dictionary<int, SKTypeface>();
+        private static readonly object _FallbackFamiliesLock = new object();
+        private static readonly Dictionary<string, SKTypeface> _FallbackFamilies = new Dictionary<string, SKTypeface>();
         private readonly Dictionary<SKTypeface, SKFont> _GlyphCheckFonts = new Dictionary<SKTypeface, SKFont>();
 
         public CFontStyle(string file, float outline, SColorF outlineColor)
@@ -74,6 +78,11 @@ namespace Vocaluxe.Base.Fonts
             {
                 lock (_TypefaceLock)
                 {
+                    if (_Disposed)
+                    {
+                        return SKTypeface.Default;
+                    }
+
                     if (!_TypefaceLoaded)
                     {
                         try
@@ -98,31 +107,48 @@ namespace Vocaluxe.Base.Fonts
                 }
             }
 
-            return _Typeface ?? SKTypeface.Default;
+            lock (_TypefaceLock)
+            {
+                return !_Disposed && _Typeface != null ? _Typeface : SKTypeface.Default;
+            }
         }
 
         public SKTypeface GetTypeface(char chr)
         {
+            return GetTypeface((int)chr);
+        }
+
+        public SKTypeface GetTypeface(int codePoint)
+        {
             var typeface = GetTypeface();
-            if (_ContainsGlyph(typeface, chr))
+            if (_ContainsGlyph(typeface, codePoint))
             {
                 return typeface;
             }
 
             lock (_FallbackTypefaces)
             {
-                SKTypeface fallback;
-                if (!_FallbackTypefaces.TryGetValue(chr, out fallback))
+                if (_Disposed)
                 {
-                    fallback = _FallbackFamilies.Values.FirstOrDefault(known => _ContainsGlyph(known, chr));
+                    return typeface;
+                }
+
+                SKTypeface fallback;
+                if (!_FallbackTypefaces.TryGetValue(codePoint, out fallback))
+                {
+                    lock (_FallbackFamiliesLock)
+                    {
+                        fallback = _FallbackFamilies.Values.FirstOrDefault(known => _ContainsGlyph(known, codePoint));
+                    }
+
                     if (fallback != null)
                     {
-                        _FallbackTypefaces.Add(chr, fallback);
+                        _FallbackTypefaces.Add(codePoint, fallback);
                         return fallback;
                     }
 
-                    fallback = SKFontManager.Default.MatchCharacter(typeface.FamilyName, typeface.FontStyle, null, chr);
-                    if (fallback != null && !_ContainsGlyph(fallback, chr))
+                    fallback = SKFontManager.Default.MatchCharacter(typeface.FamilyName, typeface.FontStyle, null, codePoint);
+                    if (fallback != null && !_ContainsGlyph(fallback, codePoint))
                     {
                         fallback.Dispose();
                         fallback = null;
@@ -130,26 +156,29 @@ namespace Vocaluxe.Base.Fonts
 
                     if (fallback != null)
                     {
-                        SKTypeface known;
-                        if (_FallbackFamilies.TryGetValue(fallback.FamilyName, out known))
+                        lock (_FallbackFamiliesLock)
                         {
-                            fallback.Dispose();
-                            fallback = known;
-                        }
-                        else
-                        {
-                            _FallbackFamilies.Add(fallback.FamilyName, fallback);
+                            SKTypeface known;
+                            if (_FallbackFamilies.TryGetValue(fallback.FamilyName, out known))
+                            {
+                                fallback.Dispose();
+                                fallback = known;
+                            }
+                            else
+                            {
+                                _FallbackFamilies.Add(fallback.FamilyName, fallback);
+                            }
                         }
                     }
 
-                    _FallbackTypefaces.Add(chr, fallback);
+                    _FallbackTypefaces.Add(codePoint, fallback);
                 }
 
                 return fallback ?? typeface;
             }
         }
 
-        private bool _ContainsGlyph(SKTypeface typeface, char chr)
+        private bool _ContainsGlyph(SKTypeface typeface, int codePoint)
         {
             if (typeface == null)
             {
@@ -158,6 +187,11 @@ namespace Vocaluxe.Base.Fonts
 
             lock (_GlyphCheckFonts)
             {
+                if (_Disposed)
+                {
+                    return false;
+                }
+
                 SKFont font;
                 if (!_GlyphCheckFonts.TryGetValue(typeface, out font))
                 {
@@ -165,88 +199,120 @@ namespace Vocaluxe.Base.Fonts
                     _GlyphCheckFonts[typeface] = font;
                 }
 
-                return font.ContainsGlyph(chr);
+                return font.ContainsGlyph(codePoint);
             }
         }
 
-        public void DrawGlyph(char chr, float fontHeight, float x, float y, float z, SColorF color, bool allMonitors = true)
+        public void DrawGlyph(int codePoint, float fontHeight, float x, float y, float z, SColorF color, bool allMonitors = true)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTexture(texture, rect, color, false, allMonitors);
         }
 
-        public void DrawGlyph(char chr, float fontHeight, float x, float y, float z, SColorF color, float begin, float end)
+        public void DrawGlyph(int codePoint, float fontHeight, float x, float y, float z, SColorF color, float begin, float end)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTexture(texture, rect, color, begin, end);
         }
 
-        public void DrawGlyphReflection(char chr, float fontHeight, float x, float y, float z, SColorF color, float rspace, float rheight)
+        public void DrawGlyphReflection(int codePoint, float fontHeight, float x, float y, float z, SColorF color, float rspace, float rheight)
         {
             CTextureRef texture;
             SRectF rect;
-            GetOrAddGlyph(chr, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
+            GetOrAddGlyph(codePoint, fontHeight).GetTextureAndRect(fontHeight, x, y, z, out texture, out rect);
             CDraw.DrawTextureReflection(texture, rect, color, rect, rspace, rheight);
         }
 
-        public float GetWidth(char chr, float height)
+        public float GetWidth(int codePoint, float height)
         {
-            return GetOrAddGlyph(chr, height).GetWidth(height);
+            return GetOrAddGlyph(codePoint, height).GetWidth(height);
         }
 
-        public float GetHeight(char chr, float height)
+        public float GetHeight(int codePoint, float height)
         {
-            return GetOrAddGlyph(chr, height).GetHeight(height);
+            return GetOrAddGlyph(codePoint, height).GetHeight(height);
         }
 
-        public CGlyph GetOrAddGlyph(char chr, float height)
+        public CGlyph GetOrAddGlyph(int codePoint, float height)
         {
-            CGlyph glyph;
-            if (!_Glyphs.TryGetValue(chr, out glyph))
+            (CGlyph Glyph, LinkedListNode<int> Node) entry;
+            if (!_Glyphs.TryGetValue(codePoint, out entry))
             {
                 var maxHeight = height < 0 || _MaxGlyphHeight + 50 >= height ? _MaxGlyphHeight : (float)Math.Round(height / 50) * 50;
-                glyph = new CGlyph(chr, this, maxHeight);
-                _Glyphs.Add(chr, glyph);
-            }
+                var created = new CGlyph(codePoint, this, maxHeight);
+                var node = _GlyphLru.AddFirst(codePoint);
+                entry = (created, node);
+                _Glyphs.Add(codePoint, entry);
 
-            if (glyph.MaxHeight + 50 < height)
+                while (_Glyphs.Count > _MaxCachedGlyphs && _GlyphLru.Last != null)
+                {
+                    var evictKey = _GlyphLru.Last.Value;
+                    _GlyphLru.RemoveLast();
+                    if (_Glyphs.TryGetValue(evictKey, out var evicted))
+                    {
+                        _Glyphs.Remove(evictKey);
+                        evicted.Glyph.UnloadTexture();
+                    }
+                }
+            }
+            else
             {
-                glyph.UnloadTexture();
-                glyph = new CGlyph(chr, this, (float)Math.Round(height / 50) * 50);
-                _Glyphs[chr] = glyph;
+                _GlyphLru.Remove(entry.Node);
+                _GlyphLru.AddFirst(entry.Node);
+
+                if (entry.Glyph.MaxHeight + 50 < height)
+                {
+                    entry.Glyph.UnloadTexture();
+                    var replacement = new CGlyph(codePoint, this, (float)Math.Round(height / 50) * 50);
+                    entry = (replacement, entry.Node);
+                    _Glyphs[codePoint] = entry;
+                }
             }
 
-            return glyph;
+            return entry.Glyph;
         }
 
         private void _UnloadGlyphs()
         {
-            foreach (var glyph in _Glyphs.Values)
+            foreach (var entry in _Glyphs.Values)
             {
-                glyph.UnloadTexture();
+                entry.Glyph.UnloadTexture();
             }
 
             _Glyphs.Clear();
+            _GlyphLru.Clear();
         }
 
         private bool _Disposed;
 
         public void Dispose()
         {
-            if (!_Disposed)
+            lock (_TypefaceLock)
             {
-                lock (_GlyphCheckFonts)
+                lock (_FallbackTypefaces)
                 {
-                    foreach (var font in _GlyphCheckFonts.Values)
+                    lock (_GlyphCheckFonts)
                     {
-                        font.Dispose();
+                        if (_Disposed)
+                        {
+                            return;
+                        }
+
+                        _Disposed = true;
+
+                        foreach (var font in _GlyphCheckFonts.Values)
+                        {
+                            font.Dispose();
+                        }
+
+                        _GlyphCheckFonts.Clear();
                     }
 
-                    _GlyphCheckFonts.Clear();
+                    _FallbackTypefaces.Clear();
                 }
 
                 if (_Typeface != null)
@@ -254,22 +320,9 @@ namespace Vocaluxe.Base.Fonts
                     _Typeface.Dispose();
                     _Typeface = null;
                 }
-
-                lock (_FallbackTypefaces)
-                {
-                    foreach (var fallback in _FallbackFamilies.Values)
-                    {
-                        fallback.Dispose();
-                    }
-
-                    _FallbackFamilies.Clear();
-                    _FallbackTypefaces.Clear();
-                }
-
-                _UnloadGlyphs();
-                _Disposed = true;
             }
 
+            _UnloadGlyphs();
             GC.SuppressFinalize(this);
         }
     }

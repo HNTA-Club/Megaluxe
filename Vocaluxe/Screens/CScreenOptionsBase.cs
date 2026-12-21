@@ -134,7 +134,23 @@ namespace Vocaluxe.Screens
             _UpdateNavHighlight();
         }
 
+        public override void OnShowFinish()
+        {
+            base.OnShowFinish();
+            _ApplyPendingFocus();
+        }
+
         public override void Draw()
+        {
+            if (_HasNavigation && _IsExitSelected != _ExitHighlighted)
+            {
+                _UpdateNavHighlight();
+            }
+
+            base.Draw();
+        }
+
+        private void _ApplyPendingFocus()
         {
             if (_PendingNavFocus)
             {
@@ -154,17 +170,11 @@ namespace Vocaluxe.Screens
                     _SelectElement(first);
                 }
             }
-
-            if (_HasNavigation && _IsExitSelected != _ExitHighlighted)
-            {
-                _UpdateNavHighlight();
-            }
-
-            base.Draw();
         }
 
         protected bool _HandleNavigationInput(SKeyEvent keyEvent)
         {
+            _ApplyPendingFocus();
             if (!_HasNavigation)
             {
                 return false;
@@ -248,7 +258,7 @@ namespace Vocaluxe.Screens
                 return true;
             }
 
-            if (keyEvent.Key != Keys.Tab)
+            if (CBase.Settings.IsTabNavigation() || keyEvent.Key != Keys.Tab)
             {
                 return false;
             }
@@ -264,6 +274,7 @@ namespace Vocaluxe.Screens
 
         protected bool _HandleNavigationMouse(SMouseEvent mouseEvent)
         {
+            _ApplyPendingFocus();
             for (var i = 0; i < _NavNames.Length; i++)
             {
                 var row = "StaticNav" + _NavNames[i];
