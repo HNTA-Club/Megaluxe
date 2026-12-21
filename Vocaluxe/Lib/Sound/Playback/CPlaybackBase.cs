@@ -96,7 +96,7 @@ namespace Vocaluxe.Lib.Sound.Playback
             {
                 foreach (var stream in _Streams)
                 {
-                    if (!stream.IsFading)
+                    if (!stream.IsFading || volumeF < stream.VolumeMax)
                     {
                         stream.VolumeMax = volumeF;
                     }
@@ -131,7 +131,12 @@ namespace Vocaluxe.Lib.Sound.Playback
                 _InUpdate = true;
                 foreach (var stream in _Streams)
                 {
+                    var wasFading = stream.IsFading;
                     stream.Update();
+                    if (wasFading && !stream.IsFading && !stream.IsPaused && !stream.IsFinished)
+                    {
+                        stream.VolumeMax = _GlobalVolume;
+                    }
                 }
 
                 //This is required because a stream may call the close listener from inside the update method
