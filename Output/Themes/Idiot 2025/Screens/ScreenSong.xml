@@ -15,8 +15,8 @@
   </Backgrounds>
   <Statics>
     <Static Name="StaticSongMenu">
-      <Skin>SongMenu</Skin>
-      <Color Name="StaticColorAlpha" />
+      <Skin>SongMenuBar</Skin>
+      <Color Name="ButtonTextColor" />
       <Rect>
         <X>615</X>
         <Y>900</Y>
@@ -24,29 +24,10 @@
         <H>75</H>
         <Z>0</Z>
       </Rect>
-      <Reflection>
-        <Height>26</Height>
-        <Space>10</Space>
-      </Reflection>
-    </Static>
-    <Static Name="StaticVocaluxeLogo">
-      <Skin>VocaluxeLogo</Skin>
-      <Color Name="White" />
-      <Rect>
-        <X>60</X>
-        <Y>900</Y>
-        <W>540</W>
-        <H>75</H>
-        <Z>1</Z>
-      </Rect>
-      <Reflection>
-        <Height>26</Height>
-        <Space>10</Space>
-      </Reflection>
     </Static>
     <Static Name="StaticSearchBar">
-      <Skin>SearchBar</Skin>
-      <Color Name="StaticColorAlpha" />
+      <Skin>SearchBarFlat</Skin>
+      <Color Name="ButtonTextColor" />
       <Rect>
         <X>60</X>
         <Y>900</Y>
@@ -54,10 +35,6 @@
         <H>75</H>
         <Z>0</Z>
       </Rect>
-      <Reflection>
-        <Height>26</Height>
-        <Space>10</Space>
-      </Reflection>
     </Static>
     <Static Name="StaticOptionsBG">
       <Skin />
@@ -281,10 +258,15 @@
     </Static>
     <Static Name="StaticInfoYear">
       <Skin>InfoTile</Skin>
-      <Color Name="ButtonMainColor" />
+      <Color>
+        <R>0.20</R>
+        <G>0.20</G>
+        <B>0.20</B>
+        <A>1</A>
+      </Color>
       <Rect>
         <X>60</X>
-        <Y>615</Y>
+        <Y>620</Y>
         <W>265</W>
         <H>80</H>
         <Z>-0.9</Z>
@@ -292,10 +274,15 @@
     </Static>
     <Static Name="StaticInfoLength">
       <Skin>InfoTile</Skin>
-      <Color Name="ButtonMainColor" />
+      <Color>
+        <R>0.20</R>
+        <G>0.20</G>
+        <B>0.20</B>
+        <A>1</A>
+      </Color>
       <Rect>
         <X>335</X>
-        <Y>615</Y>
+        <Y>620</Y>
         <W>265</W>
         <H>80</H>
         <Z>-0.9</Z>
@@ -303,10 +290,15 @@
     </Static>
     <Static Name="StaticInfoHighscore">
       <Skin>InfoTile</Skin>
-      <Color Name="ButtonMainColor" />
+      <Color>
+        <R>0.20</R>
+        <G>0.20</G>
+        <B>0.20</B>
+        <A>1</A>
+      </Color>
       <Rect>
         <X>60</X>
-        <Y>705</Y>
+        <Y>710</Y>
         <W>265</W>
         <H>80</H>
         <Z>-0.9</Z>
@@ -314,10 +306,15 @@
     </Static>
     <Static Name="StaticInfoPlayed">
       <Skin>InfoTile</Skin>
-      <Color Name="ButtonMainColor" />
+      <Color>
+        <R>0.20</R>
+        <G>0.20</G>
+        <B>0.20</B>
+        <A>1</A>
+      </Color>
       <Rect>
         <X>335</X>
-        <Y>705</Y>
+        <Y>710</Y>
         <W>265</W>
         <H>80</H>
         <Z>-0.9</Z>
@@ -325,10 +322,15 @@
     </Static>
     <Static Name="StaticInfoIcons">
       <Skin>InfoBar</Skin>
-      <Color Name="ButtonMainColor" />
+      <Color>
+        <R>0.20</R>
+        <G>0.20</G>
+        <B>0.20</B>
+        <A>1</A>
+      </Color>
       <Rect>
         <X>60</X>
-        <Y>795</Y>
+        <Y>800</Y>
         <W>540</W>
         <H>80</H>
         <Z>-0.9</Z>
@@ -458,7 +460,7 @@
       <Style>Bold</Style>
       <Font>Outline</Font>
       <Text />
-    <Reflection><Height>13</Height><Space>33</Space></Reflection></Text>
+    </Text>
     <Text Name="TextSelection">
       <X>1237.5</X>
       <Y>918</Y>
@@ -472,31 +474,27 @@
       <Style>Bold</Style>
       <Font>Outline</Font>
       <Text />
-      <Reflection>
-        <Height>20</Height>
-        <Space>30</Space>
-      </Reflection>
     </Text>
     <Text Name="TextSearchBarTitle">
-      <X>150</X>
-      <Y>918</Y>
+      <X>84</X>
+      <Y>917</Y>
       <Z>0</Z>
       <H>40.5</H>
-      <MaxW>0</MaxW>
-      <Color Name="Invisible" />
-      <SelColor Name="ButtonTextSelColor" />
-      <Align>Right</Align>
+      <MaxW>492</MaxW>
+      <Color Name="StaticColorAlpha" />
+      <SelColor Name="TextSelColor" />
+      <Align>Left</Align>
       <ResizeAlign>Center</ResizeAlign>
       <Style>Bold</Style>
       <Font>Outline</Font>
       <Text>TR_SCREENSONG_SEARCH</Text>
     </Text>
     <Text Name="TextSearchBar">
-      <X>135</X>
+      <X>84</X>
       <Y>918</Y>
       <Z>0</Z>
       <H>40.5</H>
-      <MaxW>450</MaxW>
+      <MaxW>492</MaxW>
       <Color Name="TextColor" />
       <SelColor Name="TextSelColor" />
       <Align>Left</Align>
@@ -504,10 +502,6 @@
       <Style>Bold</Style>
       <Font>Outline</Font>
       <Text />
-      <Reflection>
-        <Height>14</Height>
-        <Space>32</Space>
-      </Reflection>
     </Text>
     <Text Name="TextOptionsTitle">
       <X>330</X>
@@ -665,7 +659,7 @@
     </Text>
     <Text Name="TextInfoYear">
       <X>78</X>
-      <Y>621</Y>
+      <Y>626</Y>
       <Z>-1.2</Z>
       <H>26</H>
       <MaxW>230</MaxW>
@@ -684,7 +678,7 @@
     </Text>
     <Text Name="TextInfoLength">
       <X>353</X>
-      <Y>621</Y>
+      <Y>626</Y>
       <Z>-1.2</Z>
       <H>26</H>
       <MaxW>230</MaxW>
@@ -703,7 +697,7 @@
     </Text>
     <Text Name="TextInfoHighscore">
       <X>78</X>
-      <Y>711</Y>
+      <Y>716</Y>
       <Z>-1.2</Z>
       <H>26</H>
       <MaxW>230</MaxW>
@@ -722,7 +716,7 @@
     </Text>
     <Text Name="TextInfoPlayed">
       <X>353</X>
-      <Y>711</Y>
+      <Y>716</Y>
       <Z>-1.2</Z>
       <H>26</H>
       <MaxW>230</MaxW>
@@ -737,11 +731,11 @@
       <ResizeAlign>Center</ResizeAlign>
       <Style>Normal</Style>
       <Font>Outline</Font>
-      <Text>TR_SCREENSONG_TIMESPLAYED</Text>
+      <Text>TR_CONFIG_DIFFICULTY</Text>
     </Text>
     <Text Name="TextInfoHighscoreValue">
       <X>78</X>
-      <Y>739</Y>
+      <Y>744</Y>
       <Z>-1.2</Z>
       <H>38</H>
       <MaxW>230</MaxW>
@@ -755,7 +749,7 @@
     </Text>
     <Text Name="TextInfoPlayedValue">
       <X>353</X>
-      <Y>739</Y>
+      <Y>744</Y>
       <Z>-1.2</Z>
       <H>38</H>
       <MaxW>230</MaxW>
@@ -1440,7 +1434,7 @@
         </TextTitle>
         <TextSongLength Name="TextSongLength">
           <X>353</X>
-          <Y>649</Y>
+          <Y>654</Y>
           <Z>-1.2</Z>
           <H>38</H>
           <MaxW>230</MaxW>
@@ -1454,7 +1448,7 @@
         </TextSongLength>
         <TextSongYear Name="TextSongYear">
           <X>78</X>
-          <Y>649</Y>
+          <Y>654</Y>
           <Z>-1.2</Z>
           <H>38</H>
           <MaxW>230</MaxW>
@@ -1467,15 +1461,15 @@
           <Text />
         </TextSongYear>
         <TextSongDifficulty Name="TextSongDifficulty">
-          <X>584</X>
-          <Y>72</Y>
-          <Z>-11</Z>
-          <H>42</H>
-          <MaxW>160</MaxW>
+          <X>353</X>
+          <Y>744</Y>
+          <Z>-1.2</Z>
+          <H>38</H>
+          <MaxW>230</MaxW>
           <Color Name="TextColor" />
           <SelColor Name="TextSelColor" />
-          <Align>Right</Align>
-          <ResizeAlign>Top</ResizeAlign>
+          <Align>Left</Align>
+          <ResizeAlign>Center</ResizeAlign>
           <Style>Bold</Style>
           <Font>Outline</Font>
           <Text />
@@ -1507,7 +1501,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>170</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1518,7 +1512,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>260</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1529,7 +1523,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>80</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1540,7 +1534,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>350</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1551,7 +1545,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>350</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1562,7 +1556,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>440</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1573,7 +1567,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>530</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1699,7 +1693,7 @@
         </TextTitle>
         <TextSongLength Name="TextSongLength">
           <X>353</X>
-          <Y>649</Y>
+          <Y>654</Y>
           <Z>-1.2</Z>
           <H>38</H>
           <MaxW>230</MaxW>
@@ -1713,7 +1707,7 @@
         </TextSongLength>
         <TextSongYear Name="TextSongYear">
           <X>78</X>
-          <Y>649</Y>
+          <Y>654</Y>
           <Z>-1.2</Z>
           <H>38</H>
           <MaxW>230</MaxW>
@@ -1726,15 +1720,15 @@
           <Text />
         </TextSongYear>
         <TextSongDifficulty Name="TextSongDifficulty">
-          <X>584</X>
-          <Y>72</Y>
-          <Z>-11</Z>
-          <H>42</H>
-          <MaxW>160</MaxW>
+          <X>353</X>
+          <Y>744</Y>
+          <Z>-1.2</Z>
+          <H>38</H>
+          <MaxW>230</MaxW>
           <Color Name="TextColor" />
           <SelColor Name="TextSelColor" />
-          <Align>Right</Align>
-          <ResizeAlign>Top</ResizeAlign>
+          <Align>Left</Align>
+          <ResizeAlign>Center</ResizeAlign>
           <Style>Bold</Style>
           <Font>Outline</Font>
           <Text />
@@ -1766,7 +1760,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>170</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1777,7 +1771,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>260</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1788,7 +1782,7 @@
           <Color Name="TextColor" />
           <Rect>
             <X>80</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1799,7 +1793,7 @@
           <Color Name="TextColor" />
           <Rect>
             <X>350</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1810,7 +1804,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>350</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1821,7 +1815,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>440</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
@@ -1832,7 +1826,7 @@
           <Color Name="StaticColor" />
           <Rect>
             <X>530</X>
-            <Y>805</Y>
+            <Y>810</Y>
             <W>60</W>
             <H>60</H>
             <Z>-1</Z>
