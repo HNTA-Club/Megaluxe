@@ -541,6 +541,13 @@ namespace Vocaluxe.Screens
                             }
                             break;
 
+                        case Keys.U:
+                            if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
+                            {
+                                _ToggleSort((int)ESongSorting.TR_CONFIG_LENGTH);
+                            }
+                            break;
+
                         case Keys.I:
                             if (keyEvent.Mod == EModifier.Ctrl && !_Sso.Selection.PartyMode)
                             {

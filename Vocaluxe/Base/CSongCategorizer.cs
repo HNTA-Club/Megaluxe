@@ -193,6 +193,21 @@ namespace Vocaluxe.Base
                             songPointer.SortString = "";
                     }
                     break;
+                case ESongSorting.TR_CONFIG_LENGTH:
+                    foreach (CSongPointer songPointer in CSongs.Sorter.SortedSongs)
+                    {
+                        CSong song = CSongs.GetSong(songPointer.SongId);
+                        if (song != null && song.EstimatedLength > 0f)
+                        {
+                            var mins = (int)Math.Floor(song.EstimatedLength / 60f);
+                            songPointer.SortString = mins + ":00 - " + mins + ":59";
+                        }
+                        else
+                        {
+                            songPointer.SortString = "";
+                        }
+                    }
+                    break;
             }
         }
 
@@ -203,6 +218,7 @@ namespace Vocaluxe.Base
             {
                 case ESongSorting.TR_CONFIG_FOLDER:
                 case ESongSorting.TR_CONFIG_NONE:
+                case ESongSorting.TR_CONFIG_LENGTH:
                     noCategoryName = CLanguage.Translate("TR_SCREENSONG_ALLSONGS");
                     break;
                 case ESongSorting.TR_CONFIG_ARTIST:

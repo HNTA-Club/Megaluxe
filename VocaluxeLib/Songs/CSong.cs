@@ -191,6 +191,7 @@ namespace VocaluxeLib.Songs
 
         public string Version = "";
         public string Length = ""; //Length set in song file, SHOULD match actual song length but is more a hint
+        public float EstimatedLength;
         public string Source = "";
         public readonly List<string> UnknownTags = new();
 
@@ -312,6 +313,7 @@ namespace VocaluxeLib.Songs
 
             Version = song.Version;
             Length = song.Length;
+            EstimatedLength = song.EstimatedLength;
             Source = song.Source;
             UnknownTags = new List<string>(song.UnknownTags);
 
@@ -395,6 +397,74 @@ namespace VocaluxeLib.Songs
         public bool HasVocals()
         {
             return !string.IsNullOrEmpty(Vocals);
+        }
+
+        public void UpdateEstimatedLength()
+        {
+            if (End > 0.001f)
+            {
+                var duration = End - Start;
+                if (duration > 0f)
+                {
+                    EstimatedLength = duration;
+                    return;
+                }
+            }
+
+            var maxBeat = 0;
+            for (var i = 0; i < Notes.VoiceCount; i++)
+            {
+                var voice = Notes.GetVoice(i);
+                if (voice != null && voice.Lines != null && voice.Lines.Length > 0)
+                {
+                    var lastBeat = voice.Lines[voice.Lines.Length - 1].LastNoteBeat;
+                    if (lastBeat > maxBeat)
+                    {
+                        maxBeat = lastBeat;
+                    }
+                }
+            }
+
+            if (maxBeat > 0 && Bpm > 0f)
+            {
+                var endSeconds = Gap + maxBeat / Bpm * 60f;
+                var duration = endSeconds - Start;
+                if (duration > 0f)
+                {
+                    EstimatedLength = duration;
+                    return;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(Length))
+            {
+                var trimmed = Length.Trim();
+                var colon = trimmed.IndexOf(':');
+                if (colon > 0 &&
+                    int.TryParse(trimmed.Substring(0, colon), out var mins) &&
+                    float.TryParse(trimmed.Substring(colon + 1), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var secs) &&
+                    mins >= 0 && secs >= 0f)
+                {
+                    EstimatedLength = mins * 60f + secs;
+                    return;
+                }
+
+                if (float.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0f)
+                {
+                    EstimatedLength = parsed > 3600f ? parsed / 1000f : parsed;
+                }
+            }
+        }
+
+        public static string FormatDuration(float seconds)
+        {
+            if (seconds <= 0f)
+            {
+                return "-";
+            }
+
+            var totalSec = (int)Math.Round(seconds);
+            return (totalSec / 60).ToString("00") + ":" + (totalSec % 60).ToString("00");
         }
 
         public string GetVideo()

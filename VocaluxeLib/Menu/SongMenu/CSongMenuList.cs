@@ -460,6 +460,8 @@ namespace VocaluxeLib.Menu.SongMenu
 
                     accentColor = SDifficultyMetrics.GetTierColor(song.Difficulty.Pace);
                     return "★ " + song.Difficulty.Pace.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                case ESongSorting.TR_CONFIG_LENGTH:
+                    return CSong.FormatDuration(song.EstimatedLength);
                 default:
                     return "";
             }
