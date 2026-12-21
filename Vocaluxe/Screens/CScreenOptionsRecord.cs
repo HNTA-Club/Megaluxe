@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -15,6 +15,7 @@
 // along with Vocaluxe. If not, see <http://www.gnu.org/licenses/>.
 #endregion
 
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using Vocaluxe.Base;
@@ -66,6 +67,8 @@ namespace Vocaluxe.Screens
         private int _DeviceNr;
 
         private readonly CDelayTest _DelayTest = new CDelayTest(6);
+        private readonly bool[] _PlayerMicSet = new bool[CSettings.MaxNumPlayer];
+        private readonly HashSet<int> _UsedChannels = new HashSet<int>();
 
         public override EMusicType CurrentMusicType
         {
@@ -235,7 +238,8 @@ namespace Vocaluxe.Screens
                 }
             }
 
-            if (_CheckMicConfig())
+            var micConfigValid = _CheckMicConfig();
+            if (micConfigValid)
             {
                 for (var p = 0; p < CSettings.MaxNumPlayer; ++p)
                 {
@@ -264,7 +268,7 @@ namespace Vocaluxe.Screens
                 }
             }
 
-            var warning = _GetWarning();
+            var warning = _GetWarning(micConfigValid);
             var showWarning = warning != null;
             _Statics[_StaticWarning].Visible = showWarning;
             _Texts[_TextWarning].Visible = showWarning;
@@ -489,16 +493,12 @@ namespace Vocaluxe.Screens
 
         private bool _CheckMicConfig()
         {
-            var isSet = new bool[CSettings.MaxNumPlayer];
-            for (var i = 0; i < CSettings.MaxNumPlayer; i++)
-            {
-                isSet[i] = false;
-            }
-
             if (_Devices == null)
             {
                 return true;
             }
+
+            Array.Clear(_PlayerMicSet, 0, _PlayerMicSet.Length);
 
             foreach (var device in _Devices)
             {
@@ -506,12 +506,12 @@ namespace Vocaluxe.Screens
                 {
                     if (device.PlayerChannel[i] > 0)
                     {
-                        if (isSet[device.PlayerChannel[i] - 1])
+                        if (_PlayerMicSet[device.PlayerChannel[i] - 1])
                         {
                             return false;
                         }
 
-                        isSet[device.PlayerChannel[i] - 1] = true;
+                        _PlayerMicSet[device.PlayerChannel[i] - 1] = true;
                     }
                 }
             }
@@ -519,23 +519,23 @@ namespace Vocaluxe.Screens
             return true;
         }
 
-        private string _GetWarning()
+        private string _GetWarning(bool micConfigValid)
         {
             if (_Devices == null)
             {
                 return "TR_SCREENORECORD_NO_MIC_WARNING";
             }
 
-            if (!_CheckMicConfig())
+            if (!micConfigValid)
             {
                 return "TR_SCREENORECORD_MIC_WARNING";
             }
 
-            var usedChannels = new HashSet<int>();
+            _UsedChannels.Clear();
             foreach (var selectSlide in _SelectSlideRecordPlayer)
             {
                 var channel = _SelectSlides[selectSlide].Selection;
-                if (channel > 0 && !usedChannels.Add(channel))
+                if (channel > 0 && !_UsedChannels.Add(channel))
                 {
                     return "TR_SCREENORECORD_CHANNEL_WARNING";
                 }
