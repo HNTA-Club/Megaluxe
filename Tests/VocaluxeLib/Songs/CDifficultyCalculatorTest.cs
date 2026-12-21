@@ -344,5 +344,81 @@ namespace Tests.VocaluxeLib.Songs
             Assert.IsFalse(rapMetrics.IsRankedForSort(ESongSorting.TR_CONFIG_DIFFICULTY_AGILITY));
             Assert.IsFalse(rapMetrics.IsRankedForSort(ESongSorting.TR_CONFIG_DIFFICULTY_RANGE));
         }
+
+        [Test]
+        public void TestHighMidiTonesNotTruncated()
+        {
+            // Charts using raw MIDI note numbers (>= 64) previously collapsed to ToneSpan = 0
+            var voice = CreateVoiceWithNotes(
+                new CSongNote(0, 4, 64, "a", ENoteType.Normal),
+                new CSongNote(8, 4, 70, "b", ENoteType.Normal),
+                new CSongNote(16, 4, 76, "c", ENoteType.Normal)
+            );
+            SDifficultyMetrics metrics = CDifficultyCalculator.Calculate(voice, DefaultBpm, false);
+
+            Assert.AreEqual(64, metrics.P5Tone);
+            Assert.AreEqual(76, metrics.P95Tone);
+            Assert.AreEqual(12, metrics.ToneSpan);
+            Assert.Greater(metrics.Range, 2.5f);
+        }
+
+        [Test]
+        public void TestAgilityInvariantToBpmGridDoubling()
+        {
+            // Identical audio timing represented at 1x BPM vs 2x BPM grid
+            var voice1x = CreateVoiceWithNotes(
+                new CSongNote(0, 4, 0, "a", ENoteType.Normal),
+                new CSongNote(4, 4, 7, "b", ENoteType.Normal),
+                new CSongNote(8, 4, 12, "c", ENoteType.Normal)
+            );
+            var voice2x = CreateVoiceWithNotes(
+                new CSongNote(0, 8, 0, "a", ENoteType.Normal),
+                new CSongNote(8, 8, 7, "b", ENoteType.Normal),
+                new CSongNote(16, 8, 12, "c", ENoteType.Normal)
+            );
+
+            SDifficultyMetrics m1 = CDifficultyCalculator.Calculate(voice1x, DefaultBpm, false);
+            SDifficultyMetrics m2 = CDifficultyCalculator.Calculate(voice2x, DefaultBpm * 2f, false);
+
+            Assert.AreEqual(m1.Agility, m2.Agility, 0.001f);
+        }
+
+        [Test]
+        public void TestExtremeSingingCanExceedOldRapBlendCap()
+        {
+            // Previously capped at 4.67 due to 0.85 * singingScore + 0.15 * rapScore
+            var notes = new CSongNote[50];
+            for (int i = 0; i < 50; i++)
+            {
+                int tone = (i % 2 == 0) ? -12 : 12;
+                notes[i] = new CSongNote(i * 2, 1, tone, "x", ENoteType.Normal);
+            }
+            CVoice voice = CreateVoiceWithNotes(notes);
+            SDifficultyMetrics metrics = CDifficultyCalculator.Calculate(voice, 1200f, false);
+
+            Assert.Greater(metrics.Overall, 4.7f);
+            Assert.LessOrEqual(metrics.Overall, 5.0f);
+        }
+
+        [Test]
+        public void TestSustainedLongNoteWithNoRestStillCountsAgility()
+        {
+            // At 400 BPM, 20 beats = 3.0s (>= 2.5s IOI cutoff).
+            // With zero rest (next note starts right at beat 20), transition must still count.
+            var noRestVoice = CreateVoiceWithNotes(
+                new CSongNote(0, 20, 0, "hold", ENoteType.Normal),
+                new CSongNote(20, 4, 7, "next", ENoteType.Normal)
+            );
+            SDifficultyMetrics noRestMetrics = CDifficultyCalculator.Calculate(noRestVoice, DefaultBpm, false);
+            Assert.Greater(noRestMetrics.Agility, 1.0f);
+
+            // With a 3.0s true rest between notes (EndBeat = 19, next StartBeat = 40), transition is skipped.
+            var longRestVoice = CreateVoiceWithNotes(
+                new CSongNote(0, 20, 0, "hold", ENoteType.Normal),
+                new CSongNote(40, 4, 7, "after", ENoteType.Normal)
+            );
+            SDifficultyMetrics longRestMetrics = CDifficultyCalculator.Calculate(longRestVoice, DefaultBpm, false);
+            Assert.AreEqual(1.0f, longRestMetrics.Agility);
+        }
     }
 }

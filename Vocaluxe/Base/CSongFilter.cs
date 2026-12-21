@@ -38,6 +38,7 @@ namespace Vocaluxe.Base
         private EDuetOptions _DuetOptions = EDuetOptions.All;
         private int _PlaylistId = -1;
         private EAudioTrackFilter _AudioTrackFilter = EAudioTrackFilter.All;
+        private EDuetOptions _DuetFilter = EDuetOptions.All;
 
         public List<CSong> FilteredSongs
         {
@@ -82,6 +83,19 @@ namespace Vocaluxe.Base
                 if (value != _AudioTrackFilter)
                 {
                     _AudioTrackFilter = value;
+                    _SetChanged();
+                }
+            }
+        }
+
+        public EDuetOptions DuetFilter
+        {
+            get { return _DuetFilter; }
+            set
+            {
+                if (value != _DuetFilter)
+                {
+                    _DuetFilter = value;
                     _SetChanged();
                 }
             }
@@ -228,6 +242,16 @@ namespace Vocaluxe.Base
                 }
 
                 if (_AudioTrackFilter == EAudioTrackFilter.Vocals && (!song.HasInstrumental() || !song.HasVocals()))
+                {
+                    continue;
+                }
+
+                if (_DuetFilter == EDuetOptions.Duets && !song.IsDuet)
+                {
+                    continue;
+                }
+
+                if (_DuetFilter == EDuetOptions.NoDuets && song.IsDuet)
                 {
                     continue;
                 }
