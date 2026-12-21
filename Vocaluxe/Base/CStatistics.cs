@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -88,12 +88,15 @@ namespace Vocaluxe.Base
             var categories = new Dictionary<string, SStatisticsCategory>(StringComparer.OrdinalIgnoreCase);
             foreach (var song in CSongs.AllSongs)
             {
-                foreach (var name in selector(song).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase))
+                foreach (var name in selector(song)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Select(name => name.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     SStatisticsCategory category;
                     if (!categories.TryGetValue(name, out category))
                     {
-                        category = new SStatisticsCategory { Name = name.Trim() };
+                        category = new SStatisticsCategory { Name = name };
                     }
 
                     category.NumSongs++;

@@ -1,4 +1,4 @@
-﻿#region license
+#region license
 // This file is part of Vocaluxe.
 // 
 // Vocaluxe is free software: you can redistribute it and/or modify
@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Vocaluxe.Base;
+using Vocaluxe.Lib.Database;
 using VocaluxeLib;
 using VocaluxeLib.Menu;
 using VocaluxeLib.Songs;
@@ -81,6 +82,7 @@ namespace Vocaluxe.Screens
 
         private readonly List<CRow> _Rows = new List<CRow>();
         private string[] _Headers = new string[_NumColumns];
+        private List<SDBPlayerStatistics> _PlayerStats = new List<SDBPlayerStatistics>();
         private List<string> _PlayerNames = new List<string>();
         private List<CSong> _NeverSung = new List<CSong>();
         private int _NumFilters = 1;
@@ -139,7 +141,8 @@ namespace Vocaluxe.Screens
 
             _Filter = 0;
             _Offset = 0;
-            _PlayerNames = CDataBase.LoadPlayerStatistics().Select(player => player.PlayerName).ToList();
+            _PlayerStats = CDataBase.LoadPlayerStatistics();
+            _PlayerNames = _PlayerStats.Select(player => player.PlayerName).ToList();
             _NeverSung = CStatistics.GetNeverSung(_NumListEntries);
             _Update();
         }
@@ -356,7 +359,7 @@ namespace Vocaluxe.Screens
 
         private void _FillPlayers()
         {
-            var players = CDataBase.LoadPlayerStatistics();
+            var players = _PlayerStats;
             var rank = 1;
             if (_Filter == 0)
             {
