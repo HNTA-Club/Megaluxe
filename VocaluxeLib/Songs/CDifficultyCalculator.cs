@@ -16,16 +16,15 @@
 #endregion
 
 using System;
+using System.Collections.Generic;
 
 namespace VocaluxeLib.Songs
 {
     /// <summary>
-    ///     Calculates deterministic song difficulty metrics in two allocation-free in-memory passes.
+    ///     Calculates deterministic song difficulty metrics in two in-memory passes.
     /// </summary>
     public static class CDifficultyCalculator
     {
-        private const int HistogramSize = 128;
-        private const int ToneOffset = 64; // Supports tones from -64 to +63 (covers Vocaluxe ToneMin = -36 to +48)
 
         private static float Sigmoid(float x, float x0, float k)
         {
@@ -46,12 +45,11 @@ namespace VocaluxeLib.Songs
                 return SDifficultyMetrics.Default;
 
             // ==========================================
-            // PASS 1: Boundary & Histogram Accumulation
+            // PASS 1: Boundary & Pitched Tone Collection
             // ==========================================
-            int[] toneHistogram = new int[HistogramSize];
+            List<int> pitchedTones = new List<int>();
             int totalNonFreestyleNotes = 0;
             int totalPitchedNotes = 0;
-            int activePhonationBeats = 0;
             int firstBeat = int.MaxValue;
             int lastBeat = int.MinValue;
 
@@ -72,7 +70,6 @@ namespace VocaluxeLib.Songs
                         continue;
 
                     totalNonFreestyleNotes++;
-                    activePhonationBeats += Math.Max(1, note.Duration);
 
                     if (note.StartBeat < firstBeat)
                         firstBeat = note.StartBeat;
@@ -82,11 +79,7 @@ namespace VocaluxeLib.Songs
                     if (!note.IsRapNote)
                     {
                         totalPitchedNotes++;
-                        int shifted = note.Tone + ToneOffset;
-                        if (shifted >= 0 && shifted < HistogramSize)
-                        {
-                            toneHistogram[shifted]++;
-                        }
+                        pitchedTones.Add(note.Tone);
                     }
                 }
             }
@@ -101,7 +94,7 @@ namespace VocaluxeLib.Songs
                 return SDifficultyMetrics.Default;
 
             // ==========================================
-            // PERCENTILES & TONAL SPAN (5th & 95th Percentiles)
+            // PERCENTILES & TONAL SPAN (5th & 95th Percentiles, untruncated)
             // ==========================================
             int p5Tone = 0;
             int p95Tone = 0;
@@ -110,41 +103,22 @@ namespace VocaluxeLib.Songs
 
             if (totalPitchedNotes > 0)
             {
-                int p5Threshold = (int)Math.Ceiling(totalPitchedNotes * 0.05f);
-                int p50Threshold = (int)Math.Ceiling(totalPitchedNotes * 0.50f);
-                int p95Threshold = (int)Math.Ceiling(totalPitchedNotes * 0.95f);
+                pitchedTones.Sort();
+                int p5Idx = Math.Max(0, Math.Min(totalPitchedNotes - 1, (int)Math.Ceiling(totalPitchedNotes * 0.05f) - 1));
+                int p50Idx = Math.Max(0, Math.Min(totalPitchedNotes - 1, (int)Math.Ceiling(totalPitchedNotes * 0.50f) - 1));
+                int p95Idx = Math.Max(0, Math.Min(totalPitchedNotes - 1, (int)Math.Ceiling(totalPitchedNotes * 0.95f) - 1));
 
-                int cumulative = 0;
-                bool p5Found = false, p50Found = false, p95Found = false;
-
-                for (int t = 0; t < HistogramSize; t++)
-                {
-                    cumulative += toneHistogram[t];
-
-                    if (!p5Found && cumulative >= p5Threshold)
-                    {
-                        p5Tone = t - ToneOffset;
-                        p5Found = true;
-                    }
-                    if (!p50Found && cumulative >= p50Threshold)
-                    {
-                        medianTone = t - ToneOffset;
-                        p50Found = true;
-                    }
-                    if (!p95Found && cumulative >= p95Threshold)
-                    {
-                        p95Tone = t - ToneOffset;
-                        p95Found = true;
-                        break;
-                    }
-                }
+                p5Tone = pitchedTones[p5Idx];
+                medianTone = pitchedTones[p50Idx];
+                p95Tone = pitchedTones[p95Idx];
                 toneSpan = Math.Max(0, p95Tone - p5Tone);
             }
 
             // ==========================================
-            // PASS 2: Line-Level NPS & Note Transition Velocity
+            // PASS 2: Active Line NPS & IOI Note Transition Velocity
             // ==========================================
             float peakLineNps = 0f;
+            float totalActiveLineDurationSec = 0f;
             float weightedAgilitySum = 0f;
             int agilityTransitionCount = 0;
             CSongNote prevPitchedNote = null;
@@ -159,7 +133,7 @@ namespace VocaluxeLib.Songs
                 if (notes == null || notes.Length == 0)
                     continue;
 
-                // Line-level local NPS
+                // Line-level local NPS & active singing duration
                 int lineNonFreestyle = 0;
                 int lineStart = int.MaxValue;
                 int lineEnd = int.MinValue;
@@ -167,7 +141,7 @@ namespace VocaluxeLib.Songs
                 for (int n = 0; n < notes.Length; n++)
                 {
                     CSongNote note = notes[n];
-                    if (note.Type == ENoteType.Freestyle)
+                    if (note == null || note.Type == ENoteType.Freestyle)
                         continue;
 
                     lineNonFreestyle++;
@@ -177,36 +151,45 @@ namespace VocaluxeLib.Songs
                         lineEnd = note.EndBeat;
                 }
 
-                if (lineNonFreestyle >= 3 && lineStart <= lineEnd)
+                if (lineNonFreestyle >= 1 && lineStart <= lineEnd)
                 {
                     float lineDurationSec = Math.Max(0.5f, ((lineEnd - lineStart + 1) / bpm) * 60f);
-                    float lineNps = lineNonFreestyle / lineDurationSec;
-                    if (lineNps > peakLineNps)
-                        peakLineNps = lineNps;
+                    totalActiveLineDurationSec += lineDurationSec;
+
+                    if (lineNonFreestyle >= 3)
+                    {
+                        float lineNps = lineNonFreestyle / lineDurationSec;
+                        if (lineNps > peakLineNps)
+                            peakLineNps = lineNps;
+                    }
                 }
 
-                // Note-level melodic transitions (pitched notes only)
+                // Note-level melodic transitions (pitched notes only, true inter-onset timing)
                 for (int n = 0; n < notes.Length; n++)
                 {
                     CSongNote note = notes[n];
-                    if (note.Type == ENoteType.Freestyle || note.IsRapNote)
+                    if (note == null || note.Type == ENoteType.Freestyle || note.IsRapNote)
                         continue;
 
                     if (prevPitchedNote != null)
                     {
-                        float transGapSec = Math.Max(0.05f, ((note.StartBeat - prevPitchedNote.EndBeat) / bpm) * 60f);
-                        if (transGapSec < 2.5f) // Disregard transitions across long rests
+                        float restGapSec = ((note.StartBeat - (prevPitchedNote.EndBeat + 1)) / bpm) * 60f;
+                        if (restGapSec < 2.5f) // Disregard transitions across long rests
                         {
+                            float transGapSec = Math.Max(0.05f, ((note.StartBeat - prevPitchedNote.StartBeat) / bpm) * 60f);
                             int deltaP = note.Tone - prevPitchedNote.Tone;
                             int absDeltaP = Math.Abs(deltaP);
 
-                            float dirMult = deltaP > 0 ? 1.25f : 1.0f; // Ascending leap penalty
-                            if (absDeltaP >= 7 && transGapSec < 0.25f)
-                                dirMult *= 1.5f; // Rapid octave/fifth penalty
+                            if (absDeltaP > 0) // Ignore repeated same-pitch notes
+                            {
+                                float dirMult = deltaP > 0 ? 1.25f : 1.0f; // Ascending leap penalty
+                                if (absDeltaP >= 7 && transGapSec < 0.25f)
+                                    dirMult *= 1.5f; // Rapid octave/fifth penalty
 
-                            float leapVelocity = (absDeltaP / transGapSec) * dirMult;
-                            weightedAgilitySum += leapVelocity;
-                            agilityTransitionCount++;
+                                float leapVelocity = (absDeltaP / transGapSec) * dirMult;
+                                weightedAgilitySum += leapVelocity;
+                                agilityTransitionCount++;
+                            }
                         }
                     }
                     prevPitchedNote = note;
@@ -218,8 +201,8 @@ namespace VocaluxeLib.Songs
             // ==========================================
             float avgNps = totalNonFreestyleNotes / activeSingingDuration;
             float peakNps = Math.Max(avgNps, peakLineNps);
-            float combinedNps = 0.4f * avgNps + 0.6f * peakNps;
-            float paceScore = Sigmoid(combinedNps, 5.0f, 0.55f);
+            float activeLineNps = totalActiveLineDurationSec > 0f ? totalNonFreestyleNotes / totalActiveLineDurationSec : avgNps;
+            float paceScore = Sigmoid(activeLineNps, 3.0f, 0.80f);
 
             float rangeScore;
             if (totalPitchedNotes == 0)
@@ -239,33 +222,18 @@ namespace VocaluxeLib.Songs
             else
             {
                 float avgVelocity = weightedAgilitySum / agilityTransitionCount;
-                agilityScore = Sigmoid(avgVelocity, 14.5f, 0.14f);
+                agilityScore = Sigmoid(avgVelocity, 16.0f, 0.11f);
             }
 
             // ==========================================
-            // GAMEPLAY-AWARE RAP & SINGING DIFFICULTY BLEND
+            // GAMEPLAY-AWARE RAP & SINGING DIFFICULTY BLEND (balanced 35/15/50)
             // ==========================================
             float pitchedRatio = totalNonFreestyleNotes > 0 ? (float)totalPitchedNotes / totalNonFreestyleNotes : 1.0f;
-            float singingScore = 0.35f * rangeScore + 0.35f * agilityScore + 0.30f * paceScore;
+            float singingScore = 0.35f * paceScore + 0.15f * rangeScore + 0.50f * agilityScore;
             float rapScore = 1.0f + (paceScore - 1.0f) * 0.45f;
 
-            float overall;
-            if (totalPitchedNotes == 0)
-            {
-                overall = rapScore;
-            }
-            else if (pitchedRatio < 0.20f || totalPitchedNotes < 30)
-            {
-                overall = 0.75f * rapScore + 0.25f * singingScore;
-            }
-            else if (pitchedRatio < 0.50f)
-            {
-                overall = 0.65f * singingScore + 0.35f * rapScore;
-            }
-            else
-            {
-                overall = 0.85f * singingScore + 0.15f * rapScore;
-            }
+            float singWeight = totalPitchedNotes == 0 ? 0.0f : (float)Math.Pow(pitchedRatio, 0.7);
+            float overall = singWeight * singingScore + (1.0f - singWeight) * rapScore;
             overall = Math.Max(1.0f, Math.Min(5.0f, overall));
 
             return new SDifficultyMetrics(
